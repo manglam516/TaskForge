@@ -1,0 +1,159 @@
+# Architecture decisions
+
+These records document approved design choices. Implementation status lives in the [roadmap](DEVELOPMENT_ROADMAP.md). The [blueprint](ENGINEERING_BLUEPRINT.md) specifies operating parameters and contracts. Each group separates the reason for a choice from the obligations it creates.
+
+## Group 1 — Product and backend boundaries
+
+### ADR 001 — Bounded task catalog
+
+**Context.** A portfolio scheduler needs realistic failures and verifiable results without trusting submitted programs.
+
+**Decision and rationale.** Offer reports, CSV summaries, simulated notifications and demo work. Store effects with the result so ownership checks and effects share a transaction.
+
+**Alternatives.** Script runners require isolation. Live webhooks introduce ambiguous external outcomes.
+
+**Advantages.** Reproducible workloads and enforceable input and output bounds.
+
+**Trade-offs and consequences.** New handlers require reviewed releases. Replay can intentionally create another effect. External delivery guarantees remain outside scope.
+
+### ADR 002 — One role-configurable backend
+
+**Context.** API traffic, polling and execution need different scaling and failure boundaries.
+
+**Decision and rationale.** Use Java 21 and Spring Boot with MVC, Security, Data JPA and Hibernate in a package-by-feature modular monolith. Blocking request handling matches JDBC transactions. Use Maven Wrapper for repeatable builds. Select roles from one image.
+
+**Alternatives.** Independent services add contracts and releases. A reactive stack would still need to isolate blocking persistence.
+
+**Advantages.** Shared transition rules and a simple local process with independently scalable role instances.
+
+**Trade-offs and consequences.** Releases remain coupled. Test role isolation, connection budgets and all-in-one resource contention.
+
+## Group 2 — Persistence and admission
+
+### ADR 003 — PostgreSQL as authority
+
+**Context.** Job state, attempts, results and dispatch intent must agree after crashes.
+
+**Decision and rationale.** PostgreSQL 17 combines relational invariants, JSONB and row locking. Use Flyway for versioned changes, Hibernate validation and explicit SQL for hot paths at READ COMMITTED.
+
+**Alternatives.** A broker-only log complicates current-state queries. ORM-generated schema changes obscure partial constraints. Serializable isolation requires broader retry handling.
+
+**Advantages.** One commit can establish the complete business outcome. Flexible payloads coexist with indexed lifecycle fields.
+
+**Trade-offs and consequences.** PostgreSQL availability gates writes. Test native SQL on PostgreSQL and review index and archival costs as history grows.
+
+### ADR 004 — Atomic quotas and keyed submissions
+
+**Context.** Concurrent admissions and lost responses can multiply work or exceed limits.
+
+**Decision and rationale.** Enforce unique owner/key pairs with canonical request hashes and reserve capacity in the creation transaction. A small locked counter table is proposed to serialize boundary checks.
+
+**Alternatives.** Unlocked counts race. Process-local limits diverge across replicas. Expiring keys can admit duplicates later.
+
+**Advantages.** Matching retries recover the original ID without another slot. Internal occurrences obey the same limits.
+
+**Trade-offs and consequences.** Preserve keys with history, version canonicalization carefully and benchmark global lock contention. Verify counter conservation after rollback.
+
+## Group 3 — Time and execution
+
+### ADR 005 — Database polling and explicit cron policy
+
+**Context.** Multiple schedulers may observe one deadline or resume after downtime.
+
+**Decision and rationale.** Use database time, skip-locked batches and unique occurrence identities. Zoned Spring cron with FIRE_ONCE and SKIP bounds catch-up and prevents overlapping active children.
+
+**Alternatives.** Process timers lose coordination on restart. Quartz would introduce a second scheduling model. Replaying every missed instant risks bursts.
+
+**Advantages.** Recoverable cursors, independent occurrence histories and inspectable skips.
+
+**Trade-offs and consequences.** Polling adds latency and query load. Some occurrences intentionally produce no work. Validate DST and misfire thresholds before accepting Phase 5.
+
+### ADR 006 — Capacity-first claims and fenced leases
+
+**Context.** A paused worker can appear dead and resume after reassignment.
+
+**Decision and rationale.** Reserve bounded executor capacity, claim atomically and require live per-job versioned leases on every execution write. Keep worker health distinct from authority.
+
+**Alternatives.** Heartbeat-only membership cannot fence late writes. Long database locks tie up connections. Forced thread termination is unsafe.
+
+**Advantages.** Short transactions, bounded intake and recovery without trusting process liveness.
+
+**Trade-offs and consequences.** Renewals cost writes. Pauses can consume attempts and repeat computation. Cooperative timeout requires bounded handlers and transactional effects.
+
+## Group 4 — Dispatch and recovery
+
+### ADR 007 — Staged Kafka adoption with polling outbox
+
+**Context.** A database commit and broker send can fail independently.
+
+**Decision and rationale.** Start with direct database claims. Introduce Spring Kafka and KRaft in Phase 6 with a transactional outbox, expiring publication claims and versioned messages. One keyed topic simplifies routing.
+
+**Alternatives.** Direct dual writes risk lost dispatch. Debezium adds infrastructure. Separate priority topics complicate fairness.
+
+**Advantages.** Acceptance survives temporary broker outages. Partitioned delivery scales consumers independently.
+
+**Trade-offs and consequences.** Polling and reconciliation add load. Publisher retries can duplicate sends. Priorities weaken after publication and partition count limits concurrent group assignments.
+
+### ADR 008 — Durable claims before offset acknowledgment
+
+**Context.** Long tasks may outlive a consumer assignment.
+
+**Decision and rationale.** Resolve offsets in partition order after durable claim or safe disposition. Recover claimed work by lease. Store jittered retry deadlines and business failures in PostgreSQL. Quarantine malformed transport records in Kafka.
+
+**Alternatives.** Early commits risk loss. Waiting for handler completion delays partition progress. Sleeping consumers waste capacity.
+
+**Advantages.** Recovery survives rebalances and retry histories remain queryable. Replay preserves the failed original.
+
+**Trade-offs and consequences.** An unresolved record delays offset progress. Duplicate computation remains possible. Monitor lag, dead letters and stranded generations separately.
+
+## Group 5 — Access and user experience
+
+### ADR 009 — Owner-scoped REST and revocable access
+
+**Context.** Dashboard and API clients need equivalent authorization, including immediate account disablement.
+
+**Decision and rationale.** Use versioned REST, ProblemDetail, BCrypt and short-lived HS256 bearer tokens with current account checks. Combine roles with resource predicates. Use stable offset pagination for simple browsing.
+
+**Alternatives.** Server sessions require shared session state. Token-only role checks allow stale access. Cursor pagination adds client state.
+
+**Advantages.** Predictable failures, no refresh workflow and consistent access checks across replicas.
+
+**Trade-offs and consequences.** Account lookups add database traffic. Protect and rotate the shared signing secret. Deep offsets cost more and concurrent inserts can shift pages.
+
+### ADR 010 — Polling React dashboard
+
+**Context.** Execution views need periodic updates and role-specific workflows.
+
+**Decision and rationale.** React, TypeScript and Vite support typed views and fast builds. Tailwind CSS, React Router, Axios and Recharts cover styling, protected navigation, HTTP and charts. Poll only visible monitoring pages.
+
+**Alternatives.** Server-rendered pages limit interactive filtering. WebSockets and SSE add connection lifecycle management.
+
+**Advantages.** Reuse REST contracts and ordinary proxy behavior.
+
+**Trade-offs and consequences.** Views lag by a polling interval. Bound request frequency and cancel obsolete requests. Server authorization remains mandatory.
+
+## Group 6 — Operations and evidence
+
+### ADR 011 — Compose deployment and metrics
+
+**Context.** The distributed topology must be reproducible on one host.
+
+**Decision and rationale.** Docker Compose and Nginx provide role replication and a single ingress. Actuator and Micrometer expose metrics to Prometheus and provisioned Grafana dashboards. Structured logs link events by correlation ID.
+
+**Alternatives.** Kubernetes and a tracing platform increase operational scope. Logs alone make latency trends difficult to quantify.
+
+**Advantages.** Repeatable failure demonstrations and inspectable resource use.
+
+**Trade-offs and consequences.** Single-host storage and broker failures can interrupt service. Restrict monitoring access and bound label cardinality. Production high availability needs separate design.
+
+### ADR 012 — Verify behavior on actual engines
+
+**Context.** Lock conflicts, broker offsets and browser permissions cannot be proved by unit mocks alone.
+
+**Decision and rationale.** Combine JUnit 5 and Mockito with Testcontainers, Vitest and React Testing Library, Playwright and k6. Track applicable checks through GitHub Actions and preserve controlled benchmark reports.
+
+**Alternatives.** H2 and mocked brokers miss engine semantics. Manual-only demonstrations are hard to repeat.
+
+**Advantages.** Separate fast feedback from evidence for races, faults and scaling.
+
+**Trade-offs and consequences.** Container suites need time and resources. Control fault timing, record hardware and avoid inferring throughput from shared CI runners.

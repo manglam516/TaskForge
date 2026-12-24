@@ -1,0 +1,40 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.envrc
+*.env
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+application-local.*
+credentials.json
+
+# IDE and editor metadata
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+*.swp
+
+# Build, dependencies and test output
+target/
+build/
+out/
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.log
+
+# OS metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
