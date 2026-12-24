@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1 and 2 complete. Verified overall completion is 10%.** Phases 3–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Phases 1–3 complete. Verified overall completion is 20%.** Phases 4–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -13,7 +13,7 @@ Record phase, evidence, commit, remote comparison, CI outcome and verified perce
 
 ## Deferred design checks
 
-Confirm canonical request normalization and admission locking in Phase 3, handler bounds and retry jitter in Phase 4, and DST, misfires, quota deferral and priority fairness in Phase 5. Resolve dispatch repair evidence and timing in Phase 6, worker health thresholds and deadline classification in Phase 7, and recovery tuning in Phase 8. Validate the proposed workload in Phase 10. These choices remain subject to the approved limits.
+Verify handler execution bounds and retry jitter in Phase 4, and DST, misfires, quota deferral and priority fairness in Phase 5. Resolve dispatch repair evidence and timing in Phase 6, worker health thresholds and deadline classification in Phase 7, and recovery tuning in Phase 8. Validate the proposed workload in Phase 10. These choices remain subject to the approved limits.
 
 ## Phase 1 — Requirements and Engineering Blueprint (5%)
 
@@ -46,6 +46,8 @@ Confirm canonical request normalization and admission locking in Phase 3, handle
 - **Required tests** — Concurrent duplicate and conflicting keys, boundary quotas, invalid input, disabled tokens, role checks and cross-owner access. Use failed-job fixtures for replay.
 - **Acceptance** — 202 follows commit, conflicting keys yield 409, capacity violations yield 429 and inaccessible owned records yield 404.
 - **Documentation updates** — Publish actual contracts, authentication setup, canonicalization and error examples.
+
+**Verification checkpoint** — The [API guide](API.md) lists all 15 implemented routes. The [database guide](DATABASE.md) records the lock order. PostgreSQL tests cover concurrent admission and cancellation, rollback after injected failures, account lookup outages, and replay at quota. Restart checks preserved the original job ID and a single administrator. Running and failed rows in tests are fixtures only.
 
 ## Phase 4 — Basic Job Execution Engine (35%)
 

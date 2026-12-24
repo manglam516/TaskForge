@@ -35,3 +35,8 @@ management:
         enabled: false
       show-details: never
       show-components: never
+
+# Log sanitized request failures through Problems instead of database error text.
+logging:
+  level:
+    org.hibernate.orm.jdbc.error: "OFF"

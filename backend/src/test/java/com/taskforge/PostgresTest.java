@@ -1,0 +1,49 @@
+package com.taskforge;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+
+@Testcontainers
+abstract class PostgresTest {
+    static final String PASSWORD = java.util.UUID.randomUUID().toString();
+    @Container
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17.12");
+
+    static ConfigurableApplicationContext application;
+
+    @BeforeAll
+    static void start() {
+        application = new SpringApplicationBuilder(TaskForgeApplication.class)
+                .profiles("test")
+                .initializers(context -> context.getEnvironment().getPropertySources().addFirst(
+                        new MapPropertySource("container", Map.of(
+                                "server.port", 0,
+                                "TASKFORGE_JWT_SECRET", java.util.Base64.getEncoder().encodeToString(
+                                        new java.security.SecureRandom().generateSeed(32)),
+                                "TASKFORGE_ADMIN_EMAIL", "admin@example.org",
+                                "TASKFORGE_ADMIN_PASSWORD", PASSWORD,
+                                "taskforge.quota.user", "2",
+                                "taskforge.quota.system", "3",
+                                "spring.datasource.url", postgres.getJdbcUrl(),
+                                "spring.datasource.username", postgres.getUsername(),
+                                "spring.datasource.password", postgres.getPassword()))))
+                .run();
+    }
+
+    @AfterAll
+    static void stop() {
+        if (application != null) {
+            application.close();
+        }
+    }
+
+}

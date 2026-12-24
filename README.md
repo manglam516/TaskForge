@@ -4,23 +4,30 @@
 
 TaskForge is a planned distributed job scheduler and task execution engine. Its central engineering problem is the gap between accepting work and finishing it. An API can lose a response after committing a job, a broker can deliver a message twice, and a worker can resume after another worker has taken over. TaskForge will make each decision recoverable from durable state.
 
-**Verified overall completion is 10%. Phases 1 and 2 are complete.** Phase 3 has not started.
+**Verified overall completion is 20%. Phases 1–3 are complete.** Phase 4 has not started.
 
 ## Run the development foundation
 
-The backend starts an MVC server, connects to PostgreSQL, initializes Flyway and exposes aggregate health. Compose runs only PostgreSQL. No business endpoints, job execution, authentication, dashboard or distributed deployment exist yet.
+Spring MVC and Spring Security provide registration, login, private job management and administrator operations. Compose runs PostgreSQL. Immediate jobs stay QUEUED and timed jobs stay SCHEDULED until cancelled or later phases activate processing. No handlers run yet.
+
+See the [API guide](docs/API.md) for the 15 implemented operations and [database guide](docs/DATABASE.md) for migrations and transaction boundaries.
 
 Install a Java 21 JDK and Docker with Compose v2 or newer. Start Docker and check `java -version`, `docker info` and `docker compose version`. On macOS with multiple JDKs, run `export JAVA_HOME=$(/usr/libexec/java_home -v 21)` and `export PATH="$JAVA_HOME/bin:$PATH"`. The Maven Wrapper downloads Maven on first use. Use `mvnw.cmd` on Windows.
 
-From the repository root in Bash or Zsh, create the ignored local environment file once. These commands require OpenSSL and leave any existing file untouched.
+From the repository root in Bash or Zsh, create the ignored local environment file once. These commands require OpenSSL. For an existing Phase 2 file, keep the database credentials and add the signing key once.
 
 ```sh
 if [ ! -e .env ]; then
-  (umask 077 && sed "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env.example > .env)
+  (umask 077 && sed -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" \
+    -e "s|^TASKFORGE_JWT_SECRET=$|TASKFORGE_JWT_SECRET=$(openssl rand -base64 32)|" .env.example > .env)
+elif ! grep -q '^TASKFORGE_JWT_SECRET=' .env; then
+  printf '\nTASKFORGE_JWT_SECRET=%s\n' "$(openssl rand -base64 32)" >> .env
 fi
 docker compose up -d --wait
 docker compose ps
 ```
+
+If the key line exists but is empty, fill it with the output of `openssl rand -base64 32`. Keep this key private and stable across restarts. Changing it invalidates issued tokens. For initial administrator setup, follow the [bootstrap instructions](docs/API.md#initial-administrator) before starting the JVM.
 
 Compose reads `.env` automatically. The host JVM needs exported variables. Source only a trusted local file with shell-safe values. Run in the same shell from the root.
 
@@ -53,17 +60,20 @@ The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build
 | SERVER_PORT | 8080 on loopback in the dev profile |
 | SPRING_PROFILES_ACTIVE | dev for host development. Integration tests activate test |
 | TASKFORGE_ROLE | ALL_IN_ONE is the only supported value in this phase |
+| TASKFORGE_JWT_SECRET | Required Base64 signing key with at least 32 random bytes |
+| TASKFORGE_ADMIN_EMAIL, TASKFORGE_ADMIN_PASSWORD | Optional first administrator bootstrap pair |
+| TASKFORGE_QUOTA_USER, TASKFORGE_QUOTA_SYSTEM | Positive active job limits, default 1,000 and 20,000 |
 
 - **Port conflict** — Change the host port in `.env`, reload variables, rerun Compose and restart the JVM. Adjust the health URL accordingly.
 - **Authentication failure** — Check exported values and the original volume credentials. Changing environment variables cannot reset an initialized database password. Preserve the volume and restore matching credentials.
 - **Docker unavailable** — Start the engine, verify the active context with `docker info` and check image registry access. Testcontainers requires permission to create containers.
-- **Flyway reports no migrations** — Expected during Phase 2. Only the schema history table should exist. Never enable Hibernate schema updates to suppress validation errors.
+- **Schema validation failure** — Confirm the correct database and both Flyway migrations. Preserve existing history and keep Hibernate in validate mode.
 
 See [ADR 013](docs/ARCHITECTURE_DECISIONS.md#adr-013--phase-2-version-baseline) for pinned versions and trade-offs.
 
-## Planned capabilities
+## Planned capabilities beyond Phase 3
 
-- Submit bounded report, CSV, simulated notification and demo jobs through REST or a React dashboard. Retry submissions safely with a user-scoped key.
+- Execute the four validated job types and expose the existing APIs through a React dashboard.
 - Run immediately, after a delay, at a timestamp or on a recurring cron schedule. Inspect attempts, results, skipped occurrences and failures.
 - Scale workers independently, reclaim expired leases and fence stale writes. Support manual replay with a separate history.
 - Give owners private job and schedule views and administrators system-wide management and monitoring.

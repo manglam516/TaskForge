@@ -178,3 +178,15 @@ These records document approved design choices. Implementation status lives in t
 **Advantages.** One parent version controls dependency alignment. Script-only wrapper files avoid committing a bootstrap binary. A named Docker volume preserves database state between container replacements.
 
 **Trade-offs and consequences.** First use requires network access and integration tests require Docker. Maven ignores repositories inherited from dependencies to avoid unnecessary metadata requests to the GitHub Packages repository declared by Flyway 11.7.2. New dependencies must resolve through project-approved repositories. Review parent and driver updates together and revalidate against the chosen database patch. Development binds PostgreSQL to loopback and uses the image bootstrap account for local setup. Separate migration and restricted runtime credentials are a deployment hardening concern before public use.
+
+### ADR 014 — Authentication and admission in Phase 3
+
+**Context.** A token can remain valid after access changes. Concurrent requests can race for the final capacity slot or retry a submission whose response was lost.
+
+**Decision and rationale.** Keep the Phase 2 parent and add its managed Spring Security OAuth2 resource server starter (Spring Security 7.2.1). Use the Nimbus encoder and decoder for HS256. Resolve the subject against current PostgreSQL account state on each authenticated request. Store only BCrypt hashes. Use JPA for mapped reads and explicit parameterized SQL for conditional writes and counters in one transaction. Lock an existing job first for cancellation or replay. Serialize on the global counter, then the owner counter. Keep duplicate lookup nonlocking so it cannot wait on a cancellation holding the job row. Resolve the key in a fresh statement before enforcing limits. The [database guide](DATABASE.md) details the lock order.
+
+**Alternatives.** Authorizing from token claims alone delays revocation. Counting active rows without serialization admits concurrent excess. Reserving capacity before resolving the key can reject an already accepted repeat.
+
+**Advantages.** Disabling an account blocks its issued tokens on subsequent requests. Database uniqueness protects the key independently of application code. Cancellation releases both slots atomically.
+
+**Trade-offs and consequences.** Authentication depends on database availability. The global lock can limit submission throughput. Measure contention before changing granularity. Maintain canonical request compatibility for retained keys. Bearer authentication uses no session cookies and grants no cross-origin access by default. Use HTTPS for public deployments.

@@ -4,13 +4,13 @@
 
 This document specifies intended behavior. Examples, wire field names, additional tie-breakers and details explicitly marked proposed are design proposals. Performance and reliability criteria await measurement.
 
-## Phase 2 implementation boundary
+## Phase 3 implementation boundary
 
-The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL service in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. Only shared runtime configuration exists today. Typed configuration rejects unavailable roles. ALL_IN_ONE activates the current foundation only. Distributed role combinations will be validated when those roles are introduced.
+The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL service in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. ALL_IN_ONE activates the current foundation only. Distributed role combinations will be validated when those roles are introduced.
 
-Flyway owns schema changes and creates its history table on first connection. There are zero versioned migrations. Hibernate validation checks mappings without changing schema and currently has no domain entities to validate. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
+Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
 
-The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The remaining sections describe the target system.
+The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The remaining sections describe the full target system. Only submission, cancellation and failed-job replay can create or change job state through the current API. No queued work is consumed.
 
 ## Scope and service contract
 
@@ -286,7 +286,7 @@ Validate plans and selectivity on representative volumes with EXPLAIN ANALYZE in
 
 ### Atomic boundaries
 
-Use READ COMMITTED, explicit row locks, guarded updates with affected-row checks and constraints. Roll back dependent changes together. Never hold transactions during handler execution, network operations or retry waiting. Proposed admission implementation adds one small capacity-control table with precreated global and per-user counters. Use consistent lock ordering for shared resources (existing schedule or job first when needed, then global and user counters), avoid waiting on competing child inserts while holding counters and retry deadlock victims safely.
+Use READ COMMITTED, explicit row locks, guarded updates with affected-row checks and constraints. Roll back dependent changes together. Never hold transactions during handler execution, network operations or retry waiting. Phase 3 adds one small capacity-control table with precreated global and per-user counters. Use consistent lock ordering for shared resources (existing schedule or job first when needed, then global and user counters), avoid waiting on competing child inserts while holding counters and retry deadlock victims safely.
 
 | Transaction | Required work within one commit |
 |---|---|
@@ -324,14 +324,14 @@ Use Spring Security stateless JWTs, HS256 with a securely generated secret, expl
 
 ### Operation inventory
 
-Success bodies below are representative. Common errors apply to every relevant row. List means a scoped page. A job summary includes ID, type, priority, state and creation time. Details add scheduling, attempt and failure metadata.
+The [implemented subset](API.md) covers 15 routes. Attempt, result, schedule, analytics and worker operations remain planned. Success bodies below are representative. Common errors apply to every relevant row. List means a scoped page. A job summary includes ID, type, priority, state and creation time. Details add scheduling, attempt and failure metadata.
 
 | Method and path | Access | Input | Success | Specific errors |
 |---|---|---|---|---|
 | POST /auth/register | Public | Email, password | 201 account | 409 email conflict |
 | POST /auth/login | Public | Email, password | 200 bearer token and expiresIn 3600 | 401 invalid credentials, 403 disabled |
 | GET /auth/me | Self | Bearer token | 200 ID, email, role, status | 401 expired |
-| POST /jobs | Self | Job request, optional Idempotency-Key | 202 committed job, proposed 200 matching repeat | 409 key conflict, 413, 429 |
+| POST /jobs | Self | Job request, optional Idempotency-Key | 202 committed job, 200 matching repeat | 409 key conflict, 413, 429 |
 | GET /jobs | Self | Filters and page | 200 job list | 400 filters |
 | GET /jobs/{id} | Self | Job ID | 200 job detail | 404 |
 | GET /jobs/{id}/attempts | Self | Job ID, page | 200 list with attempt number, times, outcome | 404 |
@@ -378,7 +378,7 @@ Proposed job request and initial response follow.
 
 Replace timing with `{"mode":"DELAYED","delaySeconds":60}` or `{"mode":"TIMESTAMP","at":"2026-12-25T10:00:00Z"}`. Reject mixed modes. A recurring template replaces timing with top-level fields as in `{"type":"DEMO_TASK","payload":{"durationMs":500},"cron":"0 */5 * * * *","zone":"Asia/Kolkata"}`. Proposed response includes `{"id":"7","state":"ENABLED","nextFireAt":"2026-12-24T12:05:00Z"}`.
 
-Proposed canonicalization for POST /jobs validates typed fields, applies defaults, normalizes absolute instants and hashes deterministic JSON with sorted object keys and preserved array order using SHA-256. Include payload, timing, priority, type and execution policy. Keep relative delays relative. Exclude generated IDs and server times. Reject duplicate JSON keys. Same owner and key with identical hash returns the existing job even after termination. Different hash returns 409. Unkeyed submissions are independent.
+Canonicalization for POST /jobs validates typed fields, applies defaults, normalizes absolute instants and report amounts, and hashes deterministic JSON with sorted object keys and preserved array order using SHA-256. Include payload, timing, priority, type and execution policy. Keep relative delays relative. Exclude generated IDs and server times. Reject duplicate JSON keys. Same owner and key with identical hash returns the existing job even after termination. Different hash returns 409. Unkeyed submissions are independent.
 
 Offset pagination defaults to `offset=0&limit=20`, maximum 100, stable `created_at DESC, id DESC`. Return `{"items":[],"offset":0,"limit":20,"total":0}`. Support status, type, priority and creation date range filters where applicable, proposed inclusive from and exclusive to. Bound analytics ranges and bucket counts.
 
@@ -392,7 +392,7 @@ Common responses include 400 validation, 401 invalid or missing authentication, 
 
 | Resource | Limit |
 |---|---|
-| Job payload and result | 64 KiB and 256 KiB respectively, proposed UTF-8 JSON byte measurement |
+| Job payload and result | 64 KiB and 256 KiB respectively, compact UTF-8 JSON byte measurement for current payloads |
 | Timeout | Default 30 seconds, maximum 300 seconds |
 | Attempts | Default 3, maximum 10 |
 | Active jobs | 1,000 per user and 20,000 system-wide |

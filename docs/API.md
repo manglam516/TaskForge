@@ -1,0 +1,99 @@
+# TaskForge HTTP API — Phase 3
+
+Start the [backend and database](../README.md#run-the-development-foundation). The development base URL is `http://127.0.0.1:8080/api/v1`. Send JSON with `Content-Type: application/json`. Resource IDs are decimal strings. Every operation except registration and login requires `Authorization: Bearer <accessToken>`. Never send credentials over public HTTP.
+
+## Initial administrator
+
+Before first startup, supply both `TASKFORGE_ADMIN_EMAIL` and `TASKFORGE_ADMIN_PASSWORD` through the JVM environment. For example, on a trusted development host use a unique email and a random password generated with `openssl rand -hex 24`. Keep it in a password manager. Leave both unset or empty to skip provisioning.
+
+Bootstrap serializes account creation and inserts an ADMIN only if none exists. Existing administrators retain their credentials. A colliding USER is never promoted. A malformed or incomplete pair fails startup. Remove both bootstrap variables from the environment and local file after provisioning, then restart. Keep the JWT signing secret separate. Avoid disabling the sole administrator.
+
+## Operations
+
+| Method and path | Access | Success |
+|---|---|---|
+| POST /auth/register | Public | 201 account, always USER |
+| POST /auth/login | Public | 200 accessToken, tokenType Bearer and expiresIn 3600 |
+| GET /auth/me | Signed in | 200 current account |
+| POST /jobs | Owner | 202 new summary or 200 matching keyed repeat |
+| GET /jobs | Owner | 200 page of job summaries |
+| GET /jobs/{id} | Owner | 200 detail including payload and execution settings |
+| POST /jobs/{id}/cancel | Owner | 200 cancelled summary |
+| POST /jobs/{id}/replay | Owner | 202 new summary with replayOfJobId |
+| GET /admin/users | ADMIN | 200 account page, optional status |
+| PATCH /admin/users/{id}/status | ADMIN | 200 updated account |
+| GET /admin/jobs | ADMIN | 200 system job page |
+| GET /admin/jobs/{id} | ADMIN | 200 job detail |
+| POST /admin/jobs/{id}/cancel | ADMIN | 200 cancelled summary |
+| POST /admin/jobs/{id}/replay | ADMIN | 202 new job for original owner |
+| GET /admin/dead-letter | ADMIN | 200 page of FAILED jobs |
+
+### Sign in and submit
+
+Register with the following shape, replacing the password placeholder with a unique secret. Reuse the same fields for login. Use a valid email up to 254 characters. Passwords require at least 12 characters and at most 72 UTF-8 bytes. BCrypt uses cost 12. Responses omit hashes.
+
+```json
+{"email":"owner@example.org","password":"<unique-local-password>"}
+```
+
+The signed access token expires after 60 minutes. The server verifies HS256, issuer, audience, expiry and subject before checking account status and current role. No refresh route exists. The status update body accepts `{"status":"DISABLED"}` or `{"status":"ACTIVE"}`. Disabled users lose access on subsequent requests. If account lookup is unavailable, authentication fails closed with 503 and a correlation ID. Their jobs and reservations remain intact.
+
+Submit the following to POST /jobs with an optional header such as `Idempotency-Key: report-dec24-01`. Keys are case-sensitive, 1–128 visible ASCII characters. Send one header. Omitting the key permits independent submissions.
+
+```json
+{
+  "type": "REPORT_GENERATION",
+  "priority": "HIGH",
+  "payload": {"rows": [{"amount": 12}, {"amount": 7.25}]},
+  "timing": {"mode": "DELAYED", "delaySeconds": 60},
+  "timeoutSeconds": 30,
+  "maxAttempts": 3
+}
+```
+
+Example accepted summary, with nullable fields omitted for readability.
+
+```json
+{"id":"42","userId":"7","type":"REPORT_GENERATION","priority":"HIGH","state":"SCHEDULED","createdAt":"2026-12-24T12:00:00Z","scheduledAt":"2026-12-24T12:01:00Z"}
+```
+
+A 202 means PostgreSQL committed the job. An identical keyed request returns the current summary, even at quota or after cancellation. Equivalent report amounts such as `100`, `100.0` and `1e2` share a fingerprint. Changing normalized content under that key returns 409. Another owner can use the same key. See [fingerprinting and admission](DATABASE.md#acceptance-and-cancellation).
+
+| Timing | Behavior |
+|---|---|
+| Omitted or `{"mode":"IMMEDIATE"}` | QUEUED with database queue timestamp |
+| `{"mode":"DELAYED","delaySeconds":60}` | SCHEDULED relative to the database insert time, positive 32-bit integer seconds |
+| `{"mode":"TIMESTAMP","at":"2030-01-01T08:00:00+05:30"}` | SCHEDULED at an absolute instant, ISO 8601 with offset and microsecond precision or coarser |
+
+Eligibility does not guarantee a start. Even past timestamps enter SCHEDULED. Priority is HIGH, NORMAL (default) or LOW. Timeout is 1–300 seconds (default 30). Maximum attempts include the initial attempt and range from 1 to 10 (default 3).
+
+### Payload validation
+
+The entire request is bounded to 128 KiB and the compact UTF-8 JSON payload to 64 KiB. Unknown properties, duplicate keys, invalid types and mixed timing modes are rejected. These are input contracts only. Processing is deferred.
+
+| Type | Payload example | Accepted form |
+|---|---|---|
+| REPORT_GENERATION | `{"rows":[{"amount":12}]}` | 1–1,000 rows each containing one numeric amount with precision up to 18 and absolute decimal scale up to 12 |
+| CSV_PROCESSING | `{"csv":"name,count\\na,2"}` | Unquoted comma-separated text, nonempty header fields, 1–1,000 data rows, constant width up to 64 columns, fields up to 4,096 characters |
+| NOTIFICATION | `{"recipient":"demo","message":"ready"}` | Simulated recipient up to 128 ASCII letters, digits or characters from `_@.+-`, nonblank message up to 4,096 characters |
+| DEMO_TASK | `{"durationMs":500,"failFirstAttempts":1}` | Integer duration from zero to timeout in milliseconds, optional failure count from zero through maxAttempts |
+
+### Inspect and manage
+
+For example, `GET /jobs?status=SCHEDULED&type=REPORT_GENERATION&priority=HIGH&offset=0&limit=20`. Optional creation time bounds are `from` inclusive and `to` exclusive, expressed as ISO instants. Administrative job lists also accept `userId`. Pages sort by creation time then ID, both descending. Offset defaults to zero. Limit defaults to 20 and must be 1–100.
+
+```json
+{"items":[],"offset":0,"limit":20,"total":0}
+```
+
+Cancel and replay take no body. Cancel accepts SCHEDULED, QUEUED or RETRY_PENDING only. Replay requires FAILED and creates an independent immediate job with a fresh attempt budget. No public route can manufacture a failure. Owner endpoints always scope reads and writes to the caller, including administrators.
+
+### Error contract
+
+RFC 9457 errors use `application/problem+json`. The correlation ID is repeated in `X-Correlation-ID`. Example for conflicting keyed submissions follows.
+
+```json
+{"type":"urn:taskforge:problem:idempotency-conflict","title":"Conflict","status":409,"detail":"Key belongs to a different request.","instance":"/api/v1/jobs","code":"IDEMPOTENCY_CONFLICT","correlationId":"3a90c09e-03e0-4047-acde-6b279584b047"}
+```
+
+Expect 400 for invalid input, 401 for invalid credentials or tokens, 403 for disabled accounts or insufficient roles, 404 for missing or inaccessible jobs, 409 for conflicts, 413 for size violations, 429 for admission limits and 503 for unavailable persistence. Reuse the original key when retrying an uncertain submission.
