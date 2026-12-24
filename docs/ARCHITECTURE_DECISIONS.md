@@ -157,3 +157,24 @@ These records document approved design choices. Implementation status lives in t
 **Advantages.** Separate fast feedback from evidence for races, faults and scaling.
 
 **Trade-offs and consequences.** Container suites need time and resources. Control fault timing, record hardware and avoid inferring throughput from shared CI runners.
+
+### ADR 013 — Phase 2 version baseline
+
+**Context.** The foundation needs Java 21, PostgreSQL 17, JUnit 5 and reproducible dependency resolution for local and hosted builds.
+
+**Decision and rationale.** Use the [Spring Boot parent in the backend POM](../backend/pom.xml) as the dependency management baseline. Its bill of materials (BOM) fixes compatible library versions together. Dependency scanning identified advisories in the original Boot 3.5.16 dependency set, including Spring MVC and embedded Tomcat. Boot 4.2.1 updates these together. Override the managed JUnit version to retain JUnit 5. The integration test starts and closes the real application directly, avoiding reliance on the JUnit 6 Spring extension. Local checks used Temurin 21.0.13.1. CI tracks Java 21 patch updates.
+
+| Component | Selected version | Purpose |
+|---|---|---|
+| Spring Boot / Spring Framework | 4.2.1 / 7.1.1 | MVC, dependency injection, validation and Actuator integration |
+| Hibernate ORM | 7.4.18.Final | JPA mapping and schema validation |
+| PostgreSQL server / JDBC | 17.12 / 42.7.15 | Same engine patch for Compose and isolated tests, Java database connectivity |
+| Flyway core and PostgreSQL module | 12.11.0 | Ordered schema migration history |
+| JUnit Jupiter / Testcontainers | 5.14.5 / 2.0.5 | Repeatable tests against disposable real database instances |
+| Maven / Wrapper | 3.10.2 / 3.3.4 | Project-local build tool selection with distribution checksum |
+
+**Alternatives.** Independent library overrides require manual compatibility testing. A host-only Maven installation allows build tool drift. An in-memory database cannot exercise PostgreSQL initialization.
+
+**Advantages.** One parent version controls dependency alignment. Script-only wrapper files avoid committing a bootstrap binary. A named Docker volume preserves database state between container replacements.
+
+**Trade-offs and consequences.** First use requires network access and integration tests require Docker. Maven ignores repositories inherited from dependencies to avoid unnecessary metadata requests to the GitHub Packages repository declared by Flyway 11.7.2. New dependencies must resolve through project-approved repositories. Review parent and driver updates together and revalidate against the chosen database patch. Development binds PostgreSQL to loopback and uses the image bootstrap account for local setup. Separate migration and restricted runtime credentials are a deployment hardening concern before public use.

@@ -1,0 +1,6 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 2
+server:
+  address: 127.0.0.1

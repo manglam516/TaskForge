@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phase 1 complete. Verified overall completion is 5%.** Phases 2–10 have not started. No implementation, CI outcome or performance result is claimed. Percentages below are cumulative targets awarded only after verification.
+**Phases 1 and 2 complete. Verified overall completion is 10%.** Phases 3–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -30,10 +30,12 @@ Confirm canonical request normalization and admission locking in Phase 3, handle
 - **Objective** — Provide a reproducible backend and database foundation.
 - **Dependencies** — Verified Phase 1.
 - **Scope** — Java 21, com.taskforge, Spring Boot, Maven Wrapper, PostgreSQL 17, Flyway, Hibernate validation, role configuration, Docker Compose and GitHub Actions. Pin compatible versions here and at subsequent introductions.
-- **Deliverables** — Build, development database, migration baseline, placeholder .env.example, startup checks and initial CI.
+- **Deliverables** — Build, development database, Flyway metadata with zero migrations, placeholder .env.example, startup checks and initial CI.
 - **Required tests** — Clean build, PostgreSQL Testcontainers startup, migration and restart, invalid configuration rejection and Compose smoke test.
 - **Acceptance** — Fresh checkout builds and boots against validated schema without committed secrets. Kafka waits for Phase 6.
 - **Documentation updates** — Record prerequisites, versions, commands, configuration and troubleshooting.
+
+**Local verification** — Clean wrapper builds produced identical executable JARs with warm and empty dependency caches. All three tests passed. Recreating the Compose container preserved the Flyway history table. Startup rejected an unsupported role. The CI workflow runs the same verification goal on Java 21.
 
 ## Phase 3 — Authentication and Job Management APIs (20%)
 

@@ -1,0 +1,7 @@
+server:
+  address: 127.0.0.1
+  port: ${SERVER_PORT:8080}
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 5

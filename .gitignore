@@ -38,3 +38,9 @@ test-results/
 ._*
 Thumbs.db
 Desktop.ini
+
+# Local Spring overrides, JVM crash dumps and tool settings
+application-*.local.*
+*.hprof
+hs_err_pid*.log
+.mvn/settings.xml

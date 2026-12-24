@@ -1,0 +1,37 @@
+spring:
+  application:
+    name: taskforge
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${POSTGRES_PORT:5432}/${POSTGRES_DB:taskforge}
+    username: ${POSTGRES_USER:taskforge}
+    password: ${POSTGRES_PASSWORD}
+  flyway:
+    enabled: true
+    clean-disabled: true
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  sql:
+    init:
+      mode: never
+
+taskforge:
+  role: ${TASKFORGE_ROLE:ALL_IN_ONE}
+
+management:
+  endpoints:
+    access:
+      default: none
+    web:
+      discovery:
+        enabled: false
+      exposure:
+        include: health
+  endpoint:
+    health:
+      access: read-only
+      probes:
+        enabled: false
+      show-details: never
+      show-components: never

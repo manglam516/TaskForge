@@ -4,6 +4,14 @@
 
 This document specifies intended behavior. Examples, wire field names, additional tie-breakers and details explicitly marked proposed are design proposals. Performance and reliability criteria await measurement.
 
+## Phase 2 implementation boundary
+
+The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL service in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. Only shared runtime configuration exists today. Typed configuration rejects unavailable roles. ALL_IN_ONE activates the current foundation only. Distributed role combinations will be validated when those roles are introduced.
+
+Flyway owns schema changes and creates its history table on first connection. There are zero versioned migrations. Hibernate validation checks mappings without changing schema and currently has no domain entities to validate. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
+
+The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The remaining sections describe the target system.
+
 ## Scope and service contract
 
 Users own jobs and schedules. Administrators can inspect activity across accounts and take explicit management actions. A successful asynchronous submission means the database committed the job and any immediately required dispatch intent. It promises neither a start time nor success. A client that loses the response can submit the same canonical request under the same key.
