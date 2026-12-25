@@ -284,9 +284,10 @@ class ApiTest extends PostgresTest {
 
     @Test
     void cancellationRechecksStateAfterWaitingForAConcurrentWriter() throws Exception {
+        application.getBean(com.taskforge.jobs.WorkerRegistry.class).register();
         long id = Long.parseLong(submit(alice, null).expect(202).get("id").asString());
         try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-             var writer = connection.prepareStatement("UPDATE jobs SET state='RUNNING' WHERE id=?");
+             var writer = connection.prepareStatement("UPDATE jobs SET state='RUNNING',worker_id=(SELECT id FROM workers LIMIT 1),lease_until=now(),deadline_at=now() WHERE id=?");
              var executor = Executors.newSingleThreadExecutor()) {
             connection.setAutoCommit(false);
             writer.setLong(1, id);
@@ -312,7 +313,10 @@ class ApiTest extends PostgresTest {
             pending.get(10, TimeUnit.SECONDS).expect(409);
         }
         assertCapacity(1);
-        db.update("UPDATE jobs SET state='RETRY_PENDING', retry_at=now() WHERE id=?", id);
+        db.update("""
+                UPDATE jobs SET state='RETRY_PENDING',retry_at=now(),worker_id=NULL,
+                    lease_until=NULL,deadline_at=NULL WHERE id=?
+                """, id);
         action("/jobs/" + id + "/cancel", alice).expect(200);
         assertCapacity(0);
     }
@@ -435,6 +439,7 @@ class ApiTest extends PostgresTest {
 
     @Test
     void scopesAttemptHistoryAndResults() throws Exception {
+        application.getBean(com.taskforge.jobs.WorkerRegistry.class).register();
         String path = "/jobs/" + submit(alice, null).expect(202).get("id").asString();
         for (String suffix : List.of("/attempts", "/result")) {
             get(path + suffix, null).expect(401);
@@ -449,7 +454,7 @@ class ApiTest extends PostgresTest {
                 WITH a AS (
                   INSERT INTO job_attempts(job_id,attempt_number,worker_id,ownership_version,started_at,
                       deadline_at,finished_at,outcome)
-                  SELECT id,1,gen_random_uuid(),1,now(),now()+interval '30 seconds',now(),'COMPLETED'
+                  SELECT id,1,(SELECT id FROM workers LIMIT 1),1,now(),now()+interval '30 seconds',now(),'COMPLETED'
                   FROM jobs RETURNING id,job_id
                 )
                 INSERT INTO job_results(job_id,attempt_id,result) SELECT job_id,id,'{"elapsedMs":10}' FROM a
@@ -461,6 +466,21 @@ class ApiTest extends PostgresTest {
         assertThat(get("/admin" + path + "/result", admin).expect(200).at("/result/elapsedMs").asInt()).isEqualTo(10);
         get(path + "/result", alice).expect(200);
         get("/admin" + path + "/attempts", admin).expect(200);
+    }
+
+    @Test
+    void workerRegistryRequiresAdminAndReportsStaleHealth() throws Exception {
+        String route = "/admin/workers";
+        get(route, null).expect(401);
+        get(route, alice).expect(403);
+        application.getBean(com.taskforge.jobs.WorkerRegistry.class).register();
+        db.update("UPDATE workers SET last_heartbeat_at=now()-interval '31 seconds'");
+        var page = get(route + "?health=STALE&limit=1", admin).expect(200);
+        assertThat(page.get("total").asInt()).isOne();
+        assertThat(page.at("/items/0/health").asString()).isEqualTo("STALE");
+        assertThat(get(route + "?offset=1", admin).expect(200).get("items").isEmpty()).isTrue();
+        get(route + "?health=INVALID", admin).expect(400);
+        get(route + "?limit=101", admin).expect(400);
     }
 
     @Test

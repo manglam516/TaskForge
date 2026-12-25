@@ -1,4 +1,4 @@
-# PostgreSQL schema — Phase 6
+# PostgreSQL schema — Phase 7
 
 [API guide](API.md) · [Target schema](ENGINEERING_BLUEPRINT.md#logical-data-model) · [Architecture decisions](ARCHITECTURE_DECISIONS.md)
 
@@ -14,6 +14,13 @@ erDiagram
     jobs o|--o{ jobs : replay_source
     jobs ||--o{ outbox_events : dispatches
     jobs ||--o{ job_attempts : records
+    workers o|--o{ jobs : holds
+    workers ||--o{ job_attempts : executes
+    workers {
+        uuid id PK
+        varchar status
+        timestamptz last_heartbeat_at
+    }
     jobs ||--o| job_results : commits
     job_attempts ||--o| job_results : produces
     users {
@@ -39,6 +46,11 @@ erDiagram
         bigint published_offset
         timestamptz published_at
         timestamptz next_reconcile_at
+        uuid worker_id FK
+        bigint ownership_version
+        timestamptz lease_until
+        timestamptz deadline_at
+        timestamptz retry_at
         integer repair_count
         bigint replay_of_job_id FK
         bigint schedule_id FK
@@ -84,7 +96,9 @@ The diagram highlights keys and operational fields. Identity BIGINT keys identif
 - **jobs** constrains types, priorities, lifecycle values, attempt counts, timeouts, nonnegative versions, paired keys and hashes, required timing fields and terminal finish times. Unique owner/key pairs permit multiple unkeyed jobs. A composite self-reference enforces same-owner replay. The service checks FAILED eligibility.
 - **job_capacity** uses unique user IDs with NULLS NOT DISTINCT so only one global row can exist. Every active job occupies one owner slot and one global slot. Negative counts are forbidden. Missing counters fail the transaction. Configurable limits default to 1,000 per owner and 20,000 overall.
 
-History indexes follow owner or system creation order with ID as the tie-breaker. Partial indexes narrow scans to failed jobs, due schedules, queued work and retry eligibility. Worker leases remain future work.
+History indexes follow owner or system creation order with ID as the tie-breaker. Partial indexes narrow scans to failed jobs, due schedules, queued work and retry eligibility.
+
+[V6](../backend/src/main/resources/db/migration/V6__worker_ownership.sql) archives historical worker identities and expires existing open attempts for recovery. The worker, lease and deadline are required together only for RUNNING jobs. A partial index on lease_until and ID supports bounded expiry scans. Stop older binaries before upgrading. See [deployment](WORKER_RECOVERY.md#deployment-and-upgrade).
 
 ## Acceptance and cancellation
 
@@ -128,11 +142,12 @@ HAVING c.active_count <> count(a.user_id);
 
 ## Execution transactions
 
-1. After reserving a slot, the consumer locks the referenced job with FOR UPDATE and verifies state and dispatch version. A lock timeout leaves the record unresolved. A conditional update increments attempt_count and ownership_version and timestamps RUNNING. The same transaction inserts the numbered job_attempts row with process UUID, version, start and fixed database deadline. Uniqueness covers job and attempt number, with a partial unique index for one open attempt. No quota changes occur.
+1. After reserving a slot, the consumer locks the referenced job with FOR UPDATE and verifies state and dispatch version. A lock timeout leaves the record unresolved. A conditional update increments attempt_count and ownership_version and timestamps RUNNING. The same transaction inserts the numbered job_attempts row with process UUID, version, start and fixed database deadline. Uniqueness covers job and attempt number, with a partial unique index for one open attempt. No quota changes occur. Claim also sets the UUID and lease capped at the deadline. Renewal locks the job and checks fresh database time and the current fence.
 2. After commit the handler computes in memory without a connection. An exception produces a fixed failure classification. Raw exception text and submitted content stay out of failure summaries.
-3. Settlement locks the job and its matching attempt, checks RUNNING, owner, current attempt, worker and version, then locks global and owner counters in that order. On success it stages job_results. Its primary key permits one effect per job and the composite foreign key ties the producing attempt to that job. Both counter decrements are tentative. The final statement samples clock_timestamp() once to close the attempt and job and advance the ownership version. A normal outcome requires time strictly before the deadline. A timeout requires time at or after it. A missed guard rolls back all tentative changes. An expired completion then tries timeout in a fresh transaction.
+3. Settlement locks the job and matching open attempt. Terminal settlement locks global then owner counters and releases both. Success stages a unique result linked to its attempt. The final guarded statement uses fresh database time, closes the attempt, advances ownership_version and clears ownership. Normal writes require a matching worker and fence before both expiry boundaries. A failed guard rolls back provisional effects and accounting.
+4. Concurrent scanners skip locked jobs and attempts. Each transaction closes one expired attempt as ABANDONED or, when the lease reaches the deadline, TIMED_OUT. Retryable closures with remaining budget store retry_at and retain capacity. Scheduler promotion creates a fresh outbox generation through V5.
 
-Cancellation and claim contend on the same row. A cancellation winner leaves no attempt. A claim winner retains both reservations and prevents cancellation. A stale finisher cannot release capacity again. The diagnostic above includes stranded RUNNING jobs, so also inspect unfinished attempts after an outage. Dispatch reconciliation covers only QUEUED jobs.
+Cancellation and claim contend on the same row. A cancellation winner leaves no attempt. A claim winner retains both reservations and prevents cancellation. A stale finisher cannot release capacity again. Dispatch reconciliation covers QUEUED jobs. RECOVERY handles expired RUNNING attempts.
 
 ## Scheduling transactions
 

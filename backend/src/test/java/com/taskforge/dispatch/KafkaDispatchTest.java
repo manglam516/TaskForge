@@ -42,6 +42,7 @@ class KafkaDispatchTest extends PostgresTest {
     @BeforeEach
     void setup() throws Exception {
         db = application.getBean(JdbcTemplate.class);
+        application.getBean(com.taskforge.jobs.WorkerRegistry.class).register();
         mapper = application.getBean(JsonMapper.class);
         outbox = application.getBean(Outbox.class);
         settings = new DispatchSettings(kafka.getBootstrapServers(), "taskforge-workers", 50, 10, 30, 60);

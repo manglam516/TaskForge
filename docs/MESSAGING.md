@@ -21,7 +21,7 @@ flowchart LR
 
 Use the [development setup](../README.md#run-the-development-foundation). Compose runs Apache Kafka 4.3.2 with one combined KRaft controller and broker. The named volume stores logs and metadata. The host listener binds to loopback and the internal listener uses kafka:29092. The local plaintext, replication-factor-one setup cannot tolerate disk loss and is unsuitable for public access.
 
-Spring Boot 4.2.1 manages Spring Kafka 4.2.1 and Kafka clients 4.4.0. PUBLISHER creates both topics explicitly on readiness and checks partition counts. Existing topic settings are preserved. Automatic creation is disabled. Start API, SCHEDULER, PUBLISHER and WORKER with the same database, broker and group settings and distinct HTTP ports, or use ALL_IN_ONE. Only API and ALL_IN_ONE expose authenticated HTTP operations. The other roles retain health-only access. API and SCHEDULER make no Kafka requests. A healthy JVM alone does not establish that publishing works.
+Spring Boot 4.2.1 manages Spring Kafka 4.2.1 and Kafka clients 4.4.0. PUBLISHER creates both topics explicitly on readiness and checks partition counts. Existing topic settings are preserved. Automatic creation is disabled. Start API, SCHEDULER, PUBLISHER, RECOVERY and WORKER with the same database, broker and group settings and distinct HTTP ports, or use ALL_IN_ONE. Only API and ALL_IN_ONE expose authenticated HTTP operations. The other roles retain health-only access. API, RECOVERY and SCHEDULER make no Kafka requests. A healthy JVM alone does not establish that publishing works.
 
 | Topic | Partitions | Retention | Purpose |
 |---|---:|---:|---|
@@ -40,7 +40,7 @@ Spring Boot 4.2.1 manages Spring Kafka 4.2.1 and Kafka clients 4.4.0. PUBLISHER 
 | TASKFORGE_EXECUTION_THREADS | 4 | 1–64 slots per worker |
 | TASKFORGE_EXECUTION_POLLMILLIS | 250 | 1–60000 ms Kafka poll timeout |
 
-**Broker storage compatibility.** Phase 5 has no Kafka volume. For a fresh installation use the pinned broker image. If you tested a pre-release Phase 6 build with Kafka 4.4.0, do not mount its data directory in 4.3.2. Preserve both stores and use a separate Compose project with fresh volumes and ports for testing. An existing broker requires a compatible security update and a separate migration plan. Replacing the broker volume alone invalidates PostgreSQL delivery evidence.
+**Broker storage compatibility.** Phase 5 has no Kafka volume. For a fresh installation use the pinned broker image. If you tested a pre-release Phase 6 build with Kafka 4.4.0, do not mount its data directory in 4.3.2. Preserve both stores and use a separate Compose project with fresh volumes and ports for testing. An existing broker requires a compatible security update and a separate migration plan. Replacing the broker volume alone invalidates PostgreSQL delivery evidence. Follow the [V6 upgrade procedure](WORKER_RECOVERY.md#deployment-and-upgrade) before starting new workers.
 
 For upgrades, drain and stop old JVMs first. Back up PostgreSQL. Run the new API to apply [V5](../backend/src/main/resources/db/migration/V5__dispatch.sql), then start publishers, workers and schedulers. V5 upgrades each existing QUEUED row in place and creates its intent under the migration transaction. Plan a maintenance window for the table lock and backlog write volume. SCHEDULED jobs wait until promotion. Existing RUNNING jobs need independent investigation. Do not run Phase 5 polling workers alongside the Kafka workers. Keep topic, cluster and group identity stable across restarts.
 
@@ -91,7 +91,9 @@ The Spring Kafka consumer factory disables auto-commit, uses earliest on a missi
 
 For example, an invalid event at partition 3 offset 12 produces a diagnostic keyed `3:12`. Inspect the original record before its retention expires. The DLT omits arbitrary input bytes. DLT delivery can repeat. A handler failure stays in PostgreSQL's FAILED registry and is eligible for authorized manual replay.
 
-Synchronous commits cover only the resolved partition. No second record is processed behind an unresolved earlier offset. Revocation has no asynchronous completion buffer to flush. A failed commit can cause redelivery. A worker that has already committed an attempt continues executing through a rebalance. No automatic execution retries or worker recovery run in this phase. A crash after durable claim can strand RUNNING work and its quota, even before offset commit. The queued-job scanner cannot recover that case.
+The classic consumer group uses a 3-second Kafka heartbeat and a 15-second session timeout. The previous 45-second session could keep a failed member's partitions unavailable beyond execution recovery and retry eligibility. With five missed heartbeats the coordinator can start reassignment before the default 30-second execution lease expires. Shorter sessions can increase rebalances during JVM pauses. Verify broker session bounds before deploying. Group membership never transfers execution authority.
+
+Synchronous commits cover only the resolved partition. No second record is processed behind an unresolved earlier offset. Revocation has no asynchronous completion buffer to flush. A failed commit can cause redelivery. A worker that has already committed an attempt continues executing through a rebalance. After a crash, [RECOVERY](WORKER_RECOVERY.md) closes expired RUNNING attempts independently of committed offsets. Due retries enter QUEUED with a new dispatch version. Exhausted jobs remain FAILED in PostgreSQL and never enter the messaging DLT.
 
 ## Evidence-based repair
 
@@ -130,13 +132,13 @@ FROM jobs WHERE state='QUEUED' ORDER BY next_reconcile_at, id LIMIT 50;
 - For CLAIMED backlog, check database time and publisher liveness. Allow stale tokens to expire. Avoid manual state or offset edits.
 - For an idle group, compare assignment, committed positions and worker slots. Check DLT access and database connectivity. Monitor sustained queue age independently of aggregate health.
 - For a broker reset, missing volume or group replacement, investigate before resuming. The algorithm assumes continuous log identity. A recreated log with reused offsets can invalidate evidence.
-- For capacity discrepancies use the [database guide](DATABASE.md). Treat RUNNING jobs with abandoned attempts separately.
+- For capacity discrepancies use the [database guide](DATABASE.md). Treat RUNNING jobs with expired leases separately.
 
 Direct dual writes can lose notifications between commits. Polling the outbox avoids an additional CDC service. One topic simplifies membership and ordering per job but weakens priority after publication. One-record polling and synchronous confirmations simplify recovery at a throughput cost. Six partitions cap active group assignments. Single-broker failover, production latency, sustained backlog, disk growth and retention under load remain unmeasured. Delivery is at least once under recoverable storage and service availability. Arbitrary external effects have no exactly-once guarantee.
 
 ## Local verification scope
 
-The final packaged smoke test migrated queued and scheduled V4 jobs, accepted work while the broker was offline, and restarted Kafka after publication. A one-slot worker drained its running handler on shutdown while another job remained queued. ALL_IN_ONE picked up the waiting job on restart. All nine intents reached PUBLISHED. Six jobs completed, one was cancelled before claim and two deliberately failed (a simulated failure and its manual replay). Eight attempts and zero remaining capacity reservations matched those outcomes.
+The Phase 6 packaged smoke test migrated queued and scheduled V4 jobs, accepted work while the broker was offline, and restarted Kafka after publication. A one-slot worker drained its running handler on shutdown while another job remained queued. ALL_IN_ONE picked up the waiting job on restart. All nine intents reached PUBLISHED. Six jobs completed, one was cancelled before claim and two deliberately failed (a simulated failure and its manual replay). Eight attempts and zero remaining capacity reservations matched those outcomes.
 
 The PostgreSQL regression suite verifies that a locked first candidate cannot hide a later missing intent in a one-row batch. The Kafka test blocks DLT publication, checks that the group position stays at the poison record, then restores publication and checks progress. The lost-receipt test omits the database acknowledgment after a real broker confirmation and expires the claim to simulate publisher interruption.
 

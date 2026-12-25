@@ -9,5 +9,5 @@ import org.springframework.validation.annotation.Validated;
 public record RuntimeProperties(@NotNull Role role) {
     // Enable distributed roles only as their implementations become available.
     public boolean servesApi() { return role == Role.API || role == Role.ALL_IN_ONE; }
-    public enum Role { ALL_IN_ONE, API, WORKER, SCHEDULER, PUBLISHER }
+    public enum Role { ALL_IN_ONE, API, WORKER, SCHEDULER, PUBLISHER, RECOVERY }
 }

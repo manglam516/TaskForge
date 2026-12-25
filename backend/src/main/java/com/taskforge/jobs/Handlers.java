@@ -9,6 +9,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Component
 class Handlers {
+    static class TransientFailure extends RuntimeException {}
+
     private interface Handler {
         Object run(JsonNode payload, int attempt) throws InterruptedException;
     }
@@ -66,7 +68,7 @@ class Handlers {
     private Object demo(JsonNode payload, int attempt) throws InterruptedException {
         long start = System.nanoTime();
         Thread.sleep(payload.get("durationMs").intValue());
-        if (attempt <= payload.path("failFirstAttempts").asInt(0)) throw new IllegalStateException();
+        if (attempt <= payload.path("failFirstAttempts").asInt(0)) throw new TransientFailure();
         return Map.of("elapsedMs", (System.nanoTime() - start) / 1_000_000);
     }
 

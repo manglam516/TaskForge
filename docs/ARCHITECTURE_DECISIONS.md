@@ -98,7 +98,7 @@ These records document approved design choices. Implementation status lives in t
 
 **Context.** Long tasks may outlive a consumer assignment.
 
-**Decision and rationale.** Resolve offsets in partition order after durable claim or safe disposition. Phase 6 records business failures in PostgreSQL. Lease recovery and jittered execution retries belong to later phases. Quarantine malformed transport records in Kafka.
+**Decision and rationale.** Resolve offsets in partition order after durable claim or safe disposition. Phase 6 records business failures in PostgreSQL. Lease recovery and jittered execution retries use the Phase 7 ownership protocol. Quarantine malformed transport records in Kafka.
 
 **Alternatives.** Early commits risk loss. Waiting for handler completion delays partition progress. Sleeping consumers waste capacity.
 
@@ -201,7 +201,7 @@ These records document approved design choices. Implementation status lives in t
 
 **Advantages.** Database uniqueness and conditional closure protect supported effects. A fixed pool bounds active computation. The timeout path can invalidate ownership independently of handler exit.
 
-**Trade-offs and consequences.** Idle polling costs queries. Fairness is approximate. A paused or crashed process can leave an open attempt and reserved quota. Interim failures and timeouts terminate the job even when attempts remain. The target retry policy, lease renewal and recovery protocol remain as specified in the blueprint. Manual replay creates a separate job and effect.
+**Trade-offs and consequences.** Idle polling costs queries. Fairness is approximate. A paused or crashed process can leave an open attempt and reserved quota. Interim failures and timeouts terminate the job even when attempts remain. The target retry policy, lease renewal and recovery protocol remain as specified in the blueprint. Manual replay creates a separate job and effect. ADR 018 supersedes these interim failure semantics.
 
 ### ADR 016 — Atomic queue entry, ordered offsets and provable repair
 
@@ -213,7 +213,7 @@ Store publication evidence on the job through outbox cleanup. After a configurab
 
 **Alternatives.** Separate application writes at every call site risk missing bulk transitions. Kafka producer transactions alone cannot cover PostgreSQL. Concurrent offset tracking could improve throughput but requires gap tracking through revocation. Redispatch based on age would obsolete readable work during long backlogs.
 
-**Consequences.** This design trades portability and throughput for explicit failure boundaries. Publication can repeat, and broker order weakens priority. An assignment change does not revoke a database attempt. Recovery of abandoned RUNNING work and automatic execution retries remain future responsibilities.
+**Consequences.** This design trades portability and throughput for explicit failure boundaries. Publication can repeat, and broker order weakens priority. An assignment change does not revoke a database attempt. ADR 018 handles abandoned attempts.
 
 ### ADR 017 — Kafka runtime dependency security baseline
 
@@ -222,3 +222,9 @@ Store publication evidence on the job through outbox cleanup. After a configurab
 **Decision.** Retain the Boot-managed Spring Kafka 4.2.1 and Kafka client 4.4.0. Pin the transitive codecs to lz4-java 1.11.4 and snappy-java 1.1.10.9 in Maven dependency management. Use the Apache Kafka 4.3.2 broker image for both isolated Testcontainers and Compose. It packages lz4-java 1.11.4 and snappy-java 1.1.10.11.
 
 **Consequences.** Client and broker versions differ. Verify their interoperability in CI. A custom broker image would require maintaining replacement JARs. Revisit the pins when the managed versions include the fixes. Follow the [storage precautions](MESSAGING.md#topology-and-startup) for pre-release data.
+
+### ADR 018 — Fence attempts independently of consumer assignment
+
+**Decision.** Use PostgreSQL time, a process UUID and an increasing job version for claims and renewal. Cap the lease at the fixed deadline. Check the fence again after blocking locks before committing any effect. Close an earlier lease expiry as abandonment and a tie as timeout. Keep the original reservation across retries and sample jitter once at closure. The scheduler promotes due rows through the same outbox as initial submissions.
+
+**Alternatives and consequences.** Consumer assignment can change during a healthy execution. Registry staleness can outlast or precede an individual lease. Neither safely grants takeover. Independent renewal and bounded skip-locked scans cost writes but avoid a long transaction per handler. A database outage can cause repeated computation. External effects require separate idempotency guarantees. See the [failure runbook](WORKER_RECOVERY.md#shutdown-and-failure-runbook).

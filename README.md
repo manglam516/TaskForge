@@ -4,15 +4,15 @@
 
 TaskForge is a planned distributed job scheduler and task execution engine. Its central engineering problem is the gap between accepting work and finishing it. An API can lose a response after committing a job, a broker can deliver a message twice, and a worker can resume after another worker has taken over. TaskForge will make each decision recoverable from durable state.
 
-**Verified overall completion is 60%. Phases 1–6 are complete.**
+**Verified overall completion is 60%. Phases 1–6 are complete.** Phase 7 is implemented locally and awaits final verification at the 75% target.
 
 ## Run the development foundation
 
-Spring MVC and Spring Security provide registration, login, private job management and administrator operations. Compose runs PostgreSQL and a persistent Kafka KRaft broker. The [transactional outbox](docs/MESSAGING.md) dispatches queued jobs to workers with four execution slots by default. Set TASKFORGE_ROLE=API before startup to leave the queue untouched. The [scheduler](docs/SCHEDULING.md) promotes delayed and timestamp jobs and generates recurring jobs from zoned cron schedules. Starting ALL_IN_ONE also processes overdue work. Use fresh broker storage for Kafka 4.3.2. Before upgrading, stop all previous JVMs and follow the [V5 cutover](docs/MESSAGING.md#topology-and-startup).
+Spring MVC and Spring Security provide registration, login, private job management and administrator operations. Compose runs PostgreSQL and a persistent Kafka KRaft broker. The [transactional outbox](docs/MESSAGING.md) dispatches queued jobs to workers with four execution slots by default. Set TASKFORGE_ROLE=API before startup to leave the queue untouched. The [scheduler](docs/SCHEDULING.md) promotes delayed and timestamp jobs and generates recurring jobs from zoned cron schedules. Starting ALL_IN_ONE also processes overdue work. Use fresh broker storage for Kafka 4.3.2. Before upgrading, stop all previous JVMs and follow the [V5 cutover](docs/MESSAGING.md#topology-and-startup). For V6 and the three-worker deployment see [worker recovery](docs/WORKER_RECOVERY.md#deployment-and-upgrade).
 
-To try execution, submit the [sample report](docs/API.md#sign-in-and-submit) without its timing field. Follow the returned ID with GET /api/v1/jobs/{id}/attempts and /api/v1/jobs/{id}/result. The total is 19.25. Notifications only create database receipts. Failures and timeouts end the job in FAILED for now. A process crash or persistence outage can strand RUNNING work and its quota reservations. The publisher retries dispatch. Automatic recovery of RUNNING jobs and execution retries remain future work.
+To try execution, submit the [sample report](docs/API.md#sign-in-and-submit) without its timing field. Follow the returned ID with GET /api/v1/jobs/{id}/attempts and /api/v1/jobs/{id}/result. The total is 19.25. Notifications only create database receipts. Workers renew fenced leases. RECOVERY closes abandoned attempts and SCHEDULER requeues eligible retries. The default budget is three attempts including the first. Permanent or exhausted failures enter FAILED and support manual replay.
 
-See the [API guide](docs/API.md) for the 27 implemented operations and [database guide](docs/DATABASE.md) for migrations and transaction boundaries.
+See the [API guide](docs/API.md) for the 28 implemented operations and [database guide](docs/DATABASE.md) for migrations and transaction boundaries.
 
 Install a Java 21 JDK and Docker with Compose v2 or newer. Start Docker and check `java -version`, `docker info` and `docker compose version`. On macOS with multiple JDKs, run `export JAVA_HOME=$(/usr/libexec/java_home -v 21)` and `export PATH="$JAVA_HOME/bin:$PATH"`. The Maven Wrapper downloads Maven on first use. Use `mvnw.cmd` on Windows.
 
@@ -61,7 +61,10 @@ The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build
 | DB_HOST, POSTGRES_PORT | 127.0.0.1 and 5432 on the host. The container listens internally on 5432 |
 | SERVER_PORT | 8080 on loopback in the dev profile |
 | SPRING_PROFILES_ACTIVE | dev for host development. Integration tests activate test |
-| TASKFORGE_ROLE | ALL_IN_ONE runs all roles by default. API serves requests. SCHEDULER polls deadlines. PUBLISHER delivers outbox events. WORKER consumes Kafka. Only API and ALL_IN_ONE serve business APIs |
+| TASKFORGE_ROLE | ALL_IN_ONE runs all roles by default. API serves requests. SCHEDULER polls deadlines. PUBLISHER delivers outbox events. WORKER consumes Kafka. RECOVERY scans expired executions. Only API and ALL_IN_ONE serve business APIs |
+| TASKFORGE_WORKER_NAME | Display label, default taskforge. Each process has a unique UUID |
+| TASKFORGE_WORKER_HEARTBEATSECONDS / TASKFORGE_WORKER_LEASESECONDS | 10 / 30 seconds. Allow at least two heartbeat intervals |
+| TASKFORGE_WORKER_RECOVERYSECONDS / TASKFORGE_WORKER_BATCHSIZE | 5 seconds between scans, up to 100 closures per pass |
 | KAFKA_PORT, TASKFORGE_DISPATCH_BROKERS | Loopback host port 9092 and 127.0.0.1:9092. Change both together |
 | TASKFORGE_DISPATCH_GROUP | Shared taskforge-workers consumer group |
 | TASKFORGE_DISPATCH_POLLMILLIS, TASKFORGE_DISPATCH_BATCHSIZE | 250 ms fixed delay and 100 rows per activity |
@@ -79,14 +82,13 @@ The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build
 - **Port conflict** — Change the host port in `.env`, reload variables, rerun Compose and restart the JVM. Adjust the health URL accordingly.
 - **Authentication failure** — Check exported values and the original volume credentials. Changing environment variables cannot reset an initialized database password. Preserve the volume and restore matching credentials.
 - **Docker unavailable** — Start the engine, verify the active context with `docker info` and check image registry access. Testcontainers requires permission to create containers.
-- **Schema validation failure** — Confirm the correct database and all five Flyway migrations. Preserve existing history and keep Hibernate in validate mode.
+- **Schema validation failure** — Confirm the correct database and all six Flyway migrations. Preserve existing history and keep Hibernate in validate mode.
 
 See [ADR 013](docs/ARCHITECTURE_DECISIONS.md#adr-013--phase-2-version-baseline) for pinned versions and trade-offs.
 
-## Planned capabilities beyond Phase 6
+## Planned capabilities beyond Phase 7
 
 - Expose the existing APIs through a React dashboard.
-- Scale workers independently, reclaim expired leases and fence stale writes. Support manual replay with a separate history.
 - Give owners private job and schedule views and administrators system-wide management and monitoring.
 
 ## Planned architecture
@@ -103,7 +105,7 @@ flowchart LR
     Workers -->|Claims, leases and results| DB
 ```
 
-The diagram includes future recovery, leases and frontend components. The current backend publishes one versioned job reference per queue generation through the PostgreSQL outbox. Workers use Kafka for discovery and lock the matching PostgreSQL job to claim it. Delivery can repeat. See [messaging operations](docs/MESSAGING.md#operations-and-trade-offs) for diagnostics and limitations.
+The diagram includes a future frontend. The current backend publishes one versioned job reference per queue generation through the PostgreSQL outbox. Workers use Kafka for discovery and lock the matching PostgreSQL job to claim it. Delivery can repeat. See [messaging operations](docs/MESSAGING.md#operations-and-trade-offs) for diagnostics and limitations.
 
 | Area | Planned tools |
 |---|---|

@@ -1,4 +1,4 @@
-# TaskForge HTTP API — Phase 6
+# TaskForge HTTP API — Phase 7
 
 Start the [backend and database](../README.md#run-the-development-foundation). The development base URL is `http://127.0.0.1:8080/api/v1`. Send JSON with `Content-Type: application/json`. Resource IDs are decimal strings. Every operation except registration and login requires `Authorization: Bearer <accessToken>`. Never send credentials over public HTTP.
 
@@ -6,7 +6,7 @@ Start the [backend and database](../README.md#run-the-development-foundation). T
 
 For API or ALL_IN_ONE startup, supply both `TASKFORGE_ADMIN_EMAIL` and `TASKFORGE_ADMIN_PASSWORD` through the JVM environment. For example, on a trusted development host use a unique email and a random password generated with `openssl rand -hex 24`. Keep it in a password manager. Leave both unset or empty to skip provisioning.
 
-WORKER, PUBLISHER and SCHEDULER skip administrator bootstrap. Bootstrap serializes account creation and inserts an ADMIN only if none exists. Existing administrators retain their credentials. A colliding USER is never promoted. A malformed or incomplete pair fails startup. Remove both bootstrap variables from the environment and local file after provisioning, then restart. Keep the JWT signing secret separate. Avoid disabling the sole administrator.
+RECOVERY, WORKER, PUBLISHER and SCHEDULER skip administrator bootstrap. Bootstrap serializes account creation and inserts an ADMIN only if none exists. Existing administrators retain their credentials. A colliding USER is never promoted. A malformed or incomplete pair fails startup. Remove both bootstrap variables from the environment and local file after provisioning, then restart. Keep the JWT signing secret separate. Avoid disabling the sole administrator.
 
 ## Operations
 
@@ -22,6 +22,7 @@ WORKER, PUBLISHER and SCHEDULER skip administrator bootstrap. Bootstrap serializ
 | POST /jobs/{id}/replay | Owner | 202 new summary with replayOfJobId |
 | GET /admin/users | ADMIN | 200 account page, optional status |
 | PATCH /admin/users/{id}/status | ADMIN | 200 updated account |
+| GET /admin/workers | ADMIN | 200 worker health page |
 | GET /admin/jobs | ADMIN | 200 system job page |
 | GET /admin/jobs/{id} | ADMIN | 200 job detail |
 | POST /admin/jobs/{id}/cancel | ADMIN | 200 cancelled summary |
@@ -87,7 +88,7 @@ The entire request is bounded to 128 KiB and the compact UTF-8 JSON payload to 6
 | /admin/jobs/{id}/attempts | ADMIN | Same page across owners |
 | /admin/jobs/{id}/result | ADMIN | Same result across owners |
 
-Missing or out-of-scope jobs return 404. Attempts use the standard offset and limit below. Before claim the page is empty. Each item includes attemptNumber, startedAt, deadlineAt, finishedAt, outcome, failureCode and failureSummary. A RUNNING attempt has no finish time. COMPLETED has one committed result. FAILED and TIMED_OUT both end the job in FAILED. Codes are HANDLER_FAILED, INTERRUPTED or TIMED_OUT. No automatic retries run yet, even with maxAttempts above one. A replay starts again at attempt one, so a positive failFirstAttempts fails again.
+Missing or out-of-scope jobs return 404. Attempts use the standard offset and limit below. Before claim the page is empty. Each item includes attemptNumber, startedAt, deadlineAt, finishedAt, outcome, failureCode and failureSummary. A RUNNING attempt has no finish time. COMPLETED has one committed result. An expired lease before the deadline produces ABANDONED. Deadline expiry produces TIMED_OUT. FAILED attempts distinguish permanent HANDLER_FAILED from retryable TRANSIENT_FAILURE and INTERRUPTED. Abandonment and timeout also consume one attempt and permit retry. RETRY_PENDING retains quota until cancellation or terminal settlement. Permanent failure or exhaustion ends in FAILED. With three attempts and failFirstAttempts=1, a healthy demo retries after five seconds and can succeed on attempt two. Replay restarts numbering.
 
 Example successful response for the report above submitted without timing.
 
@@ -106,6 +107,10 @@ For example, `GET /jobs?status=SCHEDULED&type=REPORT_GENERATION&priority=HIGH&of
 ```
 
 Cancel and replay take no body. Cancel accepts SCHEDULED, QUEUED or RETRY_PENDING only. Replay requires FAILED and creates an independent immediate job with a fresh attempt budget. DEMO_TASK can simulate a failure. Owner endpoints always scope reads and writes to the caller, including administrators.
+
+### Worker monitoring
+
+Administrators can request GET /api/v1/admin/workers?health=ACTIVE&offset=0&limit=20. Omit health for all workers or choose ACTIVE, DRAINING, STALE or STOPPED. Invalid filters or pagination return 400. The standard page lists newest registrations first with descending UUID as tie-breaker. Items include id, instanceName, createdAt, lastHeartbeatAt, health, concurrency, activeSlots and drainingAt. Legacy registrations can lack concurrency. Slot counts reflect the last report. Only [execution leases](WORKER_RECOVERY.md) authorize writes.
 
 ### Error contract
 

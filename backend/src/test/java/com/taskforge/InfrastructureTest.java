@@ -21,9 +21,9 @@ class InfrastructureTest extends PostgresTest {
         assertThat(jdbc.queryForObject("show server_version", String.class)).startsWith("17.");
         assertThat(jdbc.queryForList(
                 "select tablename from pg_tables where schemaname = 'public'", String.class))
-                .containsExactlyInAnyOrder("flyway_schema_history", "users", "jobs", "job_capacity", "job_attempts", "job_results", "schedules", "schedule_events", "outbox_events");
+                .containsExactlyInAnyOrder("flyway_schema_history", "users", "jobs", "job_capacity", "job_attempts", "job_results", "schedules", "schedule_events", "outbox_events", "workers");
         assertThat(flyway.info().pending()).isEmpty();
-        assertThat(flyway.info().applied()).hasSize(5);
+        assertThat(flyway.info().applied()).hasSize(6);
         assertThat(application.getBean(EntityManagerFactory.class).getProperties())
                 .containsEntry("hibernate.hbm2ddl.auto", "validate");
     }

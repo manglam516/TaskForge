@@ -9,8 +9,18 @@ import org.springframework.web.bind.annotation.*;
 class AdminJobs {
     private final JobService jobs;
 
-    AdminJobs(JobService jobs) {
+    private final WorkerRegistry workers;
+
+    AdminJobs(JobService jobs, WorkerRegistry workers) {
+        this.workers = workers;
         this.jobs = jobs;
+    }
+
+    @GetMapping("/workers")
+    Page<WorkerRegistry.View> workers(@RequestParam(required = false) WorkerRegistry.Health health,
+                                      @RequestParam(defaultValue = "0") int offset,
+                                      @RequestParam(defaultValue = "20") int limit) {
+        return workers.list(health, offset, limit);
     }
 
     @GetMapping("/jobs")

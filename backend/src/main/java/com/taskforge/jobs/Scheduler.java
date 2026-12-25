@@ -47,6 +47,7 @@ class Scheduler {
     void poll() {
         try {
             promote();
+            promoteRetries();
             for (int i = 0; i < settings.batchSize() && !timer.isShutdown(); i++) {
                 if (!tx.execute(status -> fireOne())) break;
             }
@@ -63,6 +64,17 @@ class Scheduler {
                 )
                 UPDATE jobs j SET state='QUEUED', queued_at=statement_timestamp()
                 FROM due WHERE j.id=due.id AND j.state='SCHEDULED'
+                """, settings.batchSize());
+    }
+
+    private void promoteRetries() {
+        db.update("""
+                WITH due AS (
+                    SELECT id FROM jobs WHERE state='RETRY_PENDING' AND retry_at<=statement_timestamp()
+                    ORDER BY retry_at,id LIMIT ? FOR UPDATE SKIP LOCKED
+                )
+                UPDATE jobs j SET state='QUEUED',queued_at=statement_timestamp(),retry_at=NULL
+                FROM due WHERE j.id=due.id AND j.state='RETRY_PENDING'
                 """, settings.batchSize());
     }
 

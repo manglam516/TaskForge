@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1–6 complete. Verified overall completion is 60%.** Phases 7–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Phases 1–6 complete. Verified overall completion is 60%.** Phase 7 awaits final verification. Phases 8–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -13,7 +13,7 @@ Record phase, evidence, commit, remote comparison, CI outcome and verified perce
 
 ## Deferred design checks
 
-Verify handler execution bounds and polling fairness in Phase 4, retry jitter with automatic retry processing, and DST, misfires, quota deferral and priority fairness in Phase 5. Resolve dispatch repair evidence and timing in Phase 6, worker health thresholds and deadline classification in Phase 7, and recovery tuning in Phase 8. Validate the proposed workload in Phase 10. These choices remain subject to the approved limits.
+Verify handler execution bounds and polling fairness in Phase 4, retry jitter with automatic retry processing, and DST, misfires, quota deferral and priority fairness in Phase 5. See the [ownership protocol](WORKER_RECOVERY.md) for worker health thresholds and deadline classification. Recovery tuning remains in Phase 8. Validate the proposed workload in Phase 10. These choices remain subject to the approved limits.
 
 ## Phase 1 — Requirements and Engineering Blueprint (5%)
 
@@ -83,7 +83,7 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 - **Acceptance** — Every new queue transition commits intent atomically. Recovery drains pending events and unresolved offsets remain replayable.
 - **Documentation updates** — Record event version, topic settings, cutover and publisher recovery procedures.
 
-**Verification checkpoint** — [Messaging](MESSAGING.md) documents the V5 cutover, publication claims, offset discipline and evidence-based repair. Local coverage includes publisher contention, interruption, broker outage, redelivery, rebalancing and DLT behavior. Java 21 clean verification passed all 70 tests with PostgreSQL and Kafka Testcontainers. Packaged checks exercised migration, broker restart, bounded drain and capacity reconciliation. [Hosted CI for e65c2a0](https://github.com/manglam516/TaskForge/actions/runs/51805654729) passed. No distributed lease or execution retry processing is enabled.
+**Verification checkpoint** — [Messaging](MESSAGING.md) documents the V5 cutover, publication claims, offset discipline and evidence-based repair. Local coverage includes publisher contention, interruption, broker outage, redelivery, rebalancing and DLT behavior. Java 21 clean verification passed all 70 tests with PostgreSQL and Kafka Testcontainers. Packaged checks exercised migration, broker restart, bounded drain and capacity reconciliation. [Hosted CI for e65c2a0](https://github.com/manglam516/TaskForge/actions/runs/51805654729) passed. No distributed lease or execution retry processing was enabled at this checkpoint.
 
 ## Phase 7 — Distributed Worker Coordination (75%)
 
@@ -94,6 +94,8 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 - **Required tests** — Three workers, saturated slots, lease expiry, stale renewal and finalization, timeout, termination after offset commit and shutdown drain.
 - **Acceptance** — Late workers cannot commit. Abandonment consumes an attempt once. Demonstrate durable recovery within the 45-second target under healthy infrastructure.
 - **Documentation updates** — Publish ownership protocol, timing boundaries and shutdown runbook.
+
+**Local implementation checkpoint** — [Worker recovery](WORKER_RECOVERY.md) includes retry promotion following abandonment, timing evidence and upgrade instructions. Java 21 clean verification passed 82 tests. Three workers and two scanners demonstrated durable recovery within 45 seconds after termination and pause. The 75% target remains pending independent final verification.
 
 ## Phase 8 — Fault Tolerance, Analytics and Observability (85%)
 

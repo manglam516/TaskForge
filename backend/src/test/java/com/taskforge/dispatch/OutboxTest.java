@@ -20,6 +20,7 @@ class OutboxTest extends PostgresTest {
     @BeforeEach
     void seed() {
         db = application.getBean(JdbcTemplate.class);
+        application.getBean(com.taskforge.jobs.WorkerRegistry.class).register();
         outbox = application.getBean(Outbox.class);
         target = application.getBean(DispatchTarget.class);
         reconciliation = application.getBean(Reconciliation.class);

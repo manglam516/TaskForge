@@ -41,6 +41,8 @@ class Broker {
         return new DefaultKafkaConsumerFactory<String, byte[]>(Map.of(
                 "bootstrap.servers", settings.brokers(), "group.id", settings.group(),
                 "enable.auto.commit", false, "auto.offset.reset", "earliest",
+                // Reassign after five missed Kafka heartbeats, before the default execution lease expires.
+                "session.timeout.ms", 15000, "heartbeat.interval.ms", 3000,
                 "allow.auto.create.topics", false, "max.poll.records", 1,
                 "key.deserializer", StringDeserializer.class, "value.deserializer", ByteArrayDeserializer.class))
                 .createConsumer();

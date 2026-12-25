@@ -1,10 +1,10 @@
 # Scheduling and dispatch
 
-PostgreSQL stores every deadline and supplies every scheduling timestamp. ALL_IN_ONE starts all roles. API serves management requests, SCHEDULER promotes and generates work, PUBLISHER rotates priorities 4:2:1 and WORKER consumes dispatches. The latter three roles expose only health. All roles share the same database and require the configured application secrets.
+PostgreSQL stores every deadline and supplies every scheduling timestamp. ALL_IN_ONE starts all roles. API serves management requests, SCHEDULER promotes and generates work, PUBLISHER rotates priorities 4:2:1 and WORKER consumes dispatches. RECOVERY closes expired attempts. These four background roles expose only health. All roles share the same database and require the configured application secrets.
 
 ## Poll and transaction boundaries
 
-The scheduler starts on application readiness and waits 500 ms after each pass. One pass promotes up to 100 one-time rows in one statement and handles up to 100 recurring decisions in separate READ COMMITTED transactions. See [settings and bounds](../README.md#configuration-and-troubleshooting). Fixed delay prevents overlapping polls in a single instance. Processing time adds to the delay. The batch limits bound work per source and leave the worker pool independent.
+The scheduler starts on application readiness and waits 500 ms after each pass. One pass promotes up to 100 one-time rows in one statement, promotes up to 100 due retries in another and handles up to 100 recurring decisions in separate READ COMMITTED transactions. See [settings and bounds](../README.md#configuration-and-troubleshooting). Fixed delay prevents overlapping polls in a single instance. Processing time adds to the delay. The batch limits bound work per source and leave the worker pool independent.
 
 ~~~mermaid
 flowchart LR
@@ -16,6 +16,8 @@ flowchart LR
     P --> K[Kafka]
     K --> W[Worker]
     W -->|terminal, release| History
+    W -->|retryable, retain slot| R[RETRY_PENDING]
+    R -->|retry_at reached| Q
     S -->|cancel, release| History
     Q -->|cancel, release| History
 ~~~
@@ -62,7 +64,7 @@ The default misfire threshold is 5,000 ms, ten nominal poll intervals and five t
 | Same outage with an active child | SKIP records only SKIPPED for that window and advances to 12:04 |
 | No capacity | Record DEFERRED for 12:00 and check again in five seconds. Reassess overlap and lateness on each check |
 
-Event ranges are inclusive decision windows. The end can fall between cron matches. Catch-up cost is independent of the number of missed ticks. Repeated quota deferrals can grow history. A stranded RUNNING job continues to block overlap until resolved. Automatic execution retries and worker recovery remain outside this phase.
+Event ranges are inclusive decision windows. The end can fall between cron matches. Catch-up cost is independent of the number of missed ticks. Repeated quota deferrals can grow history. RUNNING and RETRY_PENDING children block overlap across [lease recovery and retries](WORKER_RECOVERY.md). A retry keeps its original occurrence identity.
 
 ## Changes and operational trade-offs
 

@@ -4,11 +4,11 @@
 
 This document specifies intended behavior. Examples, wire field names, additional tie-breakers and details explicitly marked proposed are design proposals. Performance and reliability criteria await measurement.
 
-## Phase 6 implementation boundary
+## Phase 7 implementation boundary
 
-The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL and Kafka services in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. API serves requests, WORKER executes jobs with health-only HTTP access and SCHEDULER polls deadlines with health-only HTTP access. PUBLISHER sends outbox events and reconciles queued work with health-only HTTP access. ALL_IN_ONE enables all four roles.
+The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL and Kafka services in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. API serves requests, WORKER executes jobs with health-only HTTP access and SCHEDULER polls deadlines with health-only HTTP access. PUBLISHER sends outbox events and reconciles queued work with health-only HTTP access. RECOVERY closes expired attempts with health-only HTTP access. ALL_IN_ONE enables all five roles. See the [distributed deployment](WORKER_RECOVERY.md).
 
-Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. V3 adds attempts and results. V4 persists schedules, child identities and events. V5 adds outbox triggers, publication evidence and repair scheduling. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
+Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. V3 adds attempts and results. V4 persists schedules, child identities and events. V5 adds outbox triggers, publication evidence and repair scheduling. V6 adds worker identities, fenced leases and expiry scans. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
 
 The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The rest of the blueprint after the execution walkthrough describes the full target system.
 
@@ -39,9 +39,9 @@ sequenceDiagram
     T->>T: Poll again only after handler exits
 ```
 
-The fixed pool has a bounded queue within reserved concurrency. Each permit spans claim, handoff and actual handler exit. A separate timer pool can settle timeout while computation unwinds. Database time decides the outcome. Only one [guarded transaction](DATABASE.md#execution-transactions) can close the active attempt. This releases admission quota even if a local thread remains busy. Shutdown stops intake, allows 30 seconds by default for drain, requests interruption and waits up to one additional second. Java cannot force a handler to exit safely.
+The fixed pool has a bounded queue within reserved concurrency. Each permit spans claim, handoff and actual handler exit. A separate timer pool can settle timeout while computation unwinds. Database time decides the outcome. Only one [guarded transaction](DATABASE.md#execution-transactions) can close the active attempt. Terminal closure releases admission quota even if a local thread remains busy. Shutdown stops intake, allows 30 seconds by default for drain, requests interruption and waits up to one additional second. Java cannot force a handler to exit safely.
 
-The type registry binds validated JSON to four bounded functions. CSV validation and summarization each scan a line at a time. Only the result row carries an effect. See [handler contracts](API.md#execution-history-and-results). Phase 4 treats failures and timeouts as terminal. Due jobs now enter the same queue through the [scheduling engine](SCHEDULING.md). Automatic retries, distributed leases and heartbeat recovery remain future work. A crash after claim can leave a job RUNNING indefinitely.
+The type registry binds validated JSON to four bounded functions. CSV validation and summarization each scan a line at a time. Only the result row carries an effect. See [handler contracts](API.md#execution-history-and-results). [Scheduling](SCHEDULING.md) promotes due retries alongside timed jobs. [Worker recovery](WORKER_RECOVERY.md) fences late commits and preserves attempt history.
 
 ## Scope and service contract
 
@@ -64,7 +64,7 @@ Package a modular monolith by feature under `com.taskforge`. Proposed boundaries
 |---|---|
 | API | Authenticate, validate, admit, query, cancel, replay and manage schedules |
 | Scheduler | Promote due jobs and retries, materialize cron occurrences |
-| Recovery | Expire leases, repair stranded dispatch, track worker liveness. May share scheduler instances |
+| Recovery | Close expired execution leases. Publisher repairs dispatch. Workers report health |
 | Outbox publisher | Claim intent, send and record broker acknowledgments |
 | Worker | Register, reserve capacity, claim, execute and finalize attempts |
 | All-in-one | Enable all applicable roles in one development process |
@@ -174,7 +174,7 @@ sequenceDiagram
     A->>A: Execute outside transaction
 ```
 
-For targeted dispatch, recheck after contention. A skipped lock alone never resolves a Kafka message. Recheck authoritative state. The following lease requirements apply to later distributed ownership work. Each successful claim increments a monotonic per-job ownership version, sets worker UUID, 30-second lease and fixed deadline. Use fresh database wall time after acquiring the lock and after any blocking capacity locks, immediately before the guarded final write. Roll back the entire transaction, including tentative effects and counter changes, if the guard fails. Require RUNNING, matching worker and version, unexpired lease and unexpired deadline for every worker renewal, success, failure and effect. Never revive expired ownership during the recovery scan gap.
+For targeted dispatch, recheck after contention. A skipped lock alone never resolves a Kafka message. Recheck authoritative state. Each successful claim increments a monotonic per-job ownership version, sets worker UUID, 30-second lease and fixed deadline. Use fresh database wall time after acquiring the lock and after any blocking capacity locks, immediately before the guarded final write. Roll back the entire transaction, including tentative effects and counter changes, if the guard fails. Require RUNNING, matching worker and version, unexpired lease and unexpired deadline for every worker renewal, success, failure and effect. Never revive expired ownership during the recovery scan gap.
 
 ```mermaid
 flowchart LR
@@ -186,7 +186,7 @@ flowchart LR
     Check -->|No| Reject[Reject stale write]
 ```
 
-Separately update the workers registry every 10 seconds. Derive health from last heartbeat and draining status (proposed stale after three missed intervals). Registry health alone cannot transfer ownership. Use independent capacity for heartbeat work. On deadline request cooperative interruption. A conditional timeout transaction checks RUNNING, the expected attempt and ownership version, and elapsed deadline, invalidates ownership and records timeout. Java interruption cannot force arbitrary code to terminate. Late writes fail even if interruption is ignored.
+Separately update the workers registry every 10 seconds. Derive health from last heartbeat and draining status (stale after three missed intervals). Registry health alone cannot transfer ownership. Use independent capacity for heartbeat work. On deadline request cooperative interruption. A conditional timeout transaction checks RUNNING, the expected attempt and ownership version, and elapsed deadline, invalidates ownership and records timeout. Java interruption cannot force arbitrary code to terminate. Late writes fail even if interruption is ignored.
 
 ```mermaid
 sequenceDiagram
@@ -202,7 +202,7 @@ sequenceDiagram
     P-->>W: Rejected
 ```
 
-When lease and deadline coincide, proposed classification gives deadline expiry precedence. Both timeout and abandonment consume the already numbered attempt. On shutdown mark draining, stop new claims and drain for 30 seconds with renewals for active work. Then request interruption and cease renewals for unfinished work. Recovery resolves expired attempts.
+When lease and deadline coincide, deadline expiry takes precedence. Both timeout and abandonment consume the already numbered attempt. On shutdown mark draining, stop new claims and drain for 30 seconds with renewals for active work. Then request interruption and cease renewals for unfinished work. Recovery resolves expired attempts.
 
 ## Messaging and failure policy
 
@@ -238,7 +238,7 @@ flowchart TD
     Done --> Prefix[Commit only contiguous resolved prefix]
 ```
 
-Resolve known stale versions, cancelled, terminal or already claimed jobs by durable state inspection. Quarantine permanently unprocessable identifiers or impossible future versions after verification. Preserve source partition and offset for diagnosis. Transient database failures must never become dead letters. Track the next offset after the highest contiguous resolved record per partition. On rebalance stop intake for revoked partitions, commit only safe progress while assigned and discard local unresolved buffers for redelivery. Keep valid database leases independent of assignment. A worker lost after claim can leave RUNNING work stranded until future lease recovery is implemented.
+Resolve known stale versions, cancelled, terminal or already claimed jobs by durable state inspection. Quarantine permanently unprocessable identifiers or impossible future versions after verification. Preserve source partition and offset for diagnosis. Transient database failures must never become dead letters. Track the next offset after the highest contiguous resolved record per partition. On rebalance stop intake for revoked partitions, commit only safe progress while assigned and discard local unresolved buffers for redelivery. Keep valid database leases independent of assignment. RECOVERY resolves abandoned claims independently of Kafka offsets.
 
 ```mermaid
 flowchart LR
@@ -251,7 +251,7 @@ flowchart LR
     F -->|Authorized replay| New[New independent job]
 ```
 
-Default three total attempts including the first, configurable from one to ten. Treat transient resource failures as retryable and unsupported or invalid work as permanent. Proposed jitter keeps the first delay at 5 seconds. For later failed attempt n, sample between half and all of `min(300, 5 × 2^(n−1))` seconds. Store the sampled eligibility once. Infrastructure uncertainty during finalization requires checking durable state before retrying a write. Never sleep inside a transaction. FAILED jobs form the business dead-letter registry.
+Default three total attempts including the first, configurable from one to ten. Treat transient resource failures as retryable and unsupported or invalid work as permanent. Jitter keeps the first delay at 5 seconds. For later failed attempt n, sample between half and all of `min(300, 5 × 2^(n−1))` seconds. Store the sampled eligibility once. Infrastructure uncertainty during finalization requires checking durable state before retrying a write. Never sleep inside a transaction. FAILED jobs form the business dead-letter registry.
 
 ```mermaid
 flowchart TD
@@ -355,7 +355,7 @@ Use Spring Security stateless JWTs, HS256 with a securely generated secret, expl
 
 ### Operation inventory
 
-The [implemented subset](API.md) covers 27 routes. Analytics and worker operations remain planned. Success bodies below are representative. Common errors apply to every relevant row. List means a scoped page. A job summary includes ID, type, priority, state and creation time. Details add scheduling, attempt and failure metadata.
+The [implemented subset](API.md) covers 28 routes including administrator worker monitoring. Analytics remains planned. Success bodies below are representative. Common errors apply to every relevant row. List means a scoped page. A job summary includes ID, type, priority, state and creation time. Details add scheduling, attempt and failure metadata.
 
 | Method and path | Access | Input | Success | Specific errors |
 |---|---|---|---|---|

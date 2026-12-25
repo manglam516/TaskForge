@@ -27,6 +27,7 @@ class ExecutionTest extends PostgresTest {
     @BeforeEach
     void setup() {
         db = application.getBean(JdbcTemplate.class);
+        application.getBean(com.taskforge.jobs.WorkerRegistry.class).register();
         jobs = application.getBean(JobService.class);
         store = application.getBean(ExecutionStore.class);
         mapper = application.getBean(JsonMapper.class);
@@ -157,7 +158,7 @@ class ExecutionTest extends PostgresTest {
 
     @Test
     void failureIsTerminalAndSanitized() {
-        long id = submit(DEMO.replace("0}", "0,\"failFirstAttempts\":1}"));
+        long id = submit(DEMO.replace("\"payload\"", "\"maxAttempts\":1,\"payload\"").replace("0}", "0,\"failFirstAttempts\":1}"));
         engine.execute(store.claim(id, 1).orElseThrow());
         assertThat(jobs.detail(id, owner).state()).isEqualTo(Job.State.FAILED);
         assertThat(jobs.detail(id, owner).failureSummary()).isEqualTo("Handler failed.");
@@ -171,7 +172,7 @@ class ExecutionTest extends PostgresTest {
             "SELECT * FROM job_attempts FOR NO KEY UPDATE"
     })
     void deadlineAfterLockWaitRollsBackTentativeResult(String lock) throws Exception {
-        long id = submit(DEMO.replace("\"payload\"", "\"timeoutSeconds\":1,\"payload\""));
+        long id = submit(DEMO.replace("\"payload\"", "\"maxAttempts\":1,\"timeoutSeconds\":1,\"payload\""));
         var claim = store.claim(id, 1).orElseThrow();
         try (var pool = Executors.newVirtualThreadPerTaskExecutor();
              var connection = db.getDataSource().getConnection();
@@ -209,7 +210,7 @@ class ExecutionTest extends PostgresTest {
                 return "{}";
             }
         });
-        long first = submit(DEMO.replace("\"payload\"", "\"timeoutSeconds\":1,\"payload\""));
+        long first = submit(DEMO.replace("\"payload\"", "\"maxAttempts\":1,\"timeoutSeconds\":1,\"payload\""));
         long second = submit(DEMO);
         startDelivery();
         try {
@@ -261,9 +262,9 @@ class ExecutionTest extends PostgresTest {
         long started = System.nanoTime();
         engine.stop();
         assertThat(System.nanoTime() - started).isLessThan(TimeUnit.SECONDS.toNanos(4));
-        assertThat(jobs.detail(running, owner).failureCode()).isEqualTo("INTERRUPTED");
+        assertThat(jobs.detail(running, owner).state()).isEqualTo(Job.State.RUNNING);
         assertThat(jobs.detail(waiting, owner).state()).isEqualTo(Job.State.QUEUED);
-        capacity(1);
+        capacity(2);
     }
 
     @Test
