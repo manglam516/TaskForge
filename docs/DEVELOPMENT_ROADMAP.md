@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1–3 complete. Verified overall completion is 20%.** Phases 4–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Phases 1–4 complete. Verified overall completion is 35%.** Phases 5–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -13,7 +13,7 @@ Record phase, evidence, commit, remote comparison, CI outcome and verified perce
 
 ## Deferred design checks
 
-Verify handler execution bounds and retry jitter in Phase 4, and DST, misfires, quota deferral and priority fairness in Phase 5. Resolve dispatch repair evidence and timing in Phase 6, worker health thresholds and deadline classification in Phase 7, and recovery tuning in Phase 8. Validate the proposed workload in Phase 10. These choices remain subject to the approved limits.
+Verify handler execution bounds and polling fairness in Phase 4, retry jitter with automatic retry processing, and DST, misfires, quota deferral and priority fairness in Phase 5. Resolve dispatch repair evidence and timing in Phase 6, worker health thresholds and deadline classification in Phase 7, and recovery tuning in Phase 8. Validate the proposed workload in Phase 10. These choices remain subject to the approved limits.
 
 ## Phase 1 — Requirements and Engineering Blueprint (5%)
 
@@ -47,22 +47,24 @@ Verify handler execution bounds and retry jitter in Phase 4, and DST, misfires, 
 - **Acceptance** — 202 follows commit, conflicting keys yield 409, capacity violations yield 429 and inaccessible owned records yield 404.
 - **Documentation updates** — Publish actual contracts, authentication setup, canonicalization and error examples.
 
-**Verification checkpoint** — The [API guide](API.md) lists all 15 implemented routes. The [database guide](DATABASE.md) records the lock order. PostgreSQL tests cover concurrent admission and cancellation, rollback after injected failures, account lookup outages, and replay at quota. Restart checks preserved the original job ID and a single administrator. Running and failed rows in tests are fixtures only.
+**Verification checkpoint** — The [API guide](API.md) covers the original 15 routes. The [database guide](DATABASE.md) records the lock order. PostgreSQL tests cover concurrent admission and cancellation, rollback after injected failures, account lookup outages, and replay at quota. Restart checks preserved the original job ID and a single administrator. Phase 3 used fixtures for running and failed rows.
 
 ## Phase 4 — Basic Job Execution Engine (35%)
 
 - **Objective** — Execute immediate jobs from PostgreSQL.
 - **Dependencies** — Phase 3 durable queue.
-- **Scope** — Four handlers, bounded local executor, atomic claims, worker identity, attempts, local lease renewal and expiry handling, ownership guards, deadlines, result commits and retry eligibility storage.
+- **Scope** — Four handlers, bounded local executor, atomic claims, worker identity, attempts, version guards, deadlines, result commits and bounded drain. Scheduled work stays waiting.
 - **Deliverables** — Worker mode, history and results, transactional simulated delivery and failure classification.
 - **Required tests** — Claim contention, cancel versus claim, interruption, handler bounds, result rollback and unique effects.
-- **Acceptance** — One claim wins, execution holds no open transaction, failures preserve attempts and retries retain the job slot. Due retry promotion follows in Phase 5.
+- **Acceptance** — One claim wins, execution holds no open transaction, failures preserve attempts, late writes fail and terminal transitions release both reservations once. Failures and timeouts are terminal in this milestone. The target retry design still retains capacity through RETRY_PENDING.
 - **Documentation updates** — Record handler schemas, limits and direct polling behavior.
+
+**Verification checkpoint** — PostgreSQL 17.12 tests cover the four handlers, four-slot backpressure, 4:2:1 rotation, competing claims, cancellation, rollback, timeout fencing and shutdown. Packaged startup checks exercised API, WORKER and ALL_IN_ONE against fresh and upgraded databases. A queued V2 job survived migration and its V3 attempt and receipt survived restart. See [ADR 015](ARCHITECTURE_DECISIONS.md#adr-015--direct-execution-before-distributed-recovery) for interim limits.
 
 ## Phase 5 — Scheduling Engine (45%)
 
 - **Objective** — Promote eligible work safely across schedulers.
-- **Dependencies** — Phase 4 execution and retry timestamps.
+- **Dependencies** — Phase 4 execution. Retry promotion depends on implementing retry eligibility and timestamp calculation first.
 - **Scope** — Delays, timestamps, retry promotion, zoned cron, occurrence events, overlap control, fairness and schedule APIs.
 - **Deliverables** — Scheduler role, schedule management, history and calibrated misfire threshold.
 - **Required tests** — Two schedulers, termination, DST gaps and folds, downtime, poll jitter, overlap, quota races, pause and resume, starvation prevention.

@@ -48,7 +48,7 @@ class ApiTest extends PostgresTest {
 
     @BeforeEach
     void reset() {
-        db.execute("TRUNCATE jobs");
+        db.execute("TRUNCATE jobs CASCADE");
         db.update("UPDATE job_capacity SET active_count=0");
         db.update("UPDATE users SET status='ACTIVE'");
     }
@@ -413,5 +413,35 @@ class ApiTest extends PostgresTest {
         assertCapacity(0);
         assertThat(db.queryForObject("SELECT deadlocks FROM pg_stat_database WHERE datname=current_database()", Long.class))
                 .isZero();
+    }
+
+    @Test
+    void scopesAttemptHistoryAndResults() throws Exception {
+        String path = "/jobs/" + submit(alice, null).expect(202).get("id").asString();
+        for (String suffix : List.of("/attempts", "/result")) {
+            get(path + suffix, null).expect(401);
+            get(path + suffix, bob).expect(404);
+            get(path + suffix, admin).expect(404);
+            get("/admin" + path + suffix, alice).expect(403);
+        }
+        get(path + "/result", alice).expect(409);
+        get(path + "/attempts?limit=0", alice).expect(400);
+        assertThat(get(path + "/attempts", alice).expect(200).get("total").asInt()).isZero();
+        db.execute("""
+                WITH a AS (
+                  INSERT INTO job_attempts(job_id,attempt_number,worker_id,ownership_version,started_at,
+                      deadline_at,finished_at,outcome)
+                  SELECT id,1,gen_random_uuid(),1,now(),now()+interval '30 seconds',now(),'COMPLETED'
+                  FROM jobs RETURNING id,job_id
+                )
+                INSERT INTO job_results(job_id,attempt_id,result) SELECT job_id,id,'{"elapsedMs":10}' FROM a
+                """);
+        get(path + "/attempts", bob).expect(404);
+        get(path + "/result", bob).expect(404);
+        assertThat(get(path + "/attempts?offset=1", alice).expect(200).get("items").size()).isZero();
+        assertThat(get(path + "/attempts", alice).expect(200).at("/items/0/outcome").asString()).isEqualTo("COMPLETED");
+        assertThat(get("/admin" + path + "/result", admin).expect(200).at("/result/elapsedMs").asInt()).isEqualTo(10);
+        get(path + "/result", alice).expect(200);
+        get("/admin" + path + "/attempts", admin).expect(200);
     }
 }

@@ -4,13 +4,44 @@
 
 This document specifies intended behavior. Examples, wire field names, additional tie-breakers and details explicitly marked proposed are design proposals. Performance and reliability criteria await measurement.
 
-## Phase 3 implementation boundary
+## Phase 4 implementation boundary
 
-The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL service in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. ALL_IN_ONE activates the current foundation only. Distributed role combinations will be validated when those roles are introduced.
+The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL service in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. API serves requests, WORKER executes jobs with health-only HTTP access and ALL_IN_ONE enables both.
 
-Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
+Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. V3 adds attempts and results. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
 
-The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The remaining sections describe the full target system. Only submission, cancellation and failed-job replay can create or change job state through the current API. No queued work is consumed.
+The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The rest of the blueprint after the execution walkthrough describes the full target system.
+
+### Current execution walkthrough
+
+Each execution thread polls only when free. One process-wide cursor rotates HIGH, HIGH, NORMAL, HIGH, HIGH, NORMAL, LOW. Empty or locked lanes fall back to the remaining lanes in descending priority. Each lane uses queue time then ID. The 4:2:1 weighting provides periodic opportunities under sustained load. Independent processes, contention and differing durations preclude global ordering. Pollers wait 250 ms by default after an empty poll or transaction error.
+
+```mermaid
+sequenceDiagram
+    participant T as Execution thread
+    participant P as PostgreSQL
+    participant A as Deadline timer
+    T->>P: Lock one QUEUED job and commit RUNNING plus attempt
+    P-->>T: Version and remaining time
+    T->>A: Arm cooperative cancellation
+    T->>T: Compute without transaction
+    alt Handler exits before alarm
+        T->>P: Guarded result or failure transaction
+        opt Deadline passed during settlement
+            P-->>T: Roll back tentative writes
+            T->>P: Guarded timeout transaction
+        end
+    else Alarm wins
+        A->>T: Interrupt handler
+        A->>P: Guarded timeout transaction
+        T->>P: On exit check timeout closure again
+    end
+    T->>T: Poll again only after handler exits
+```
+
+The fixed pool uses direct handoff. Each thread runs one polling loop and executes its own cancellable task inline. A separate timer pool can settle timeout while computation unwinds. Database time decides the outcome. Only one [guarded transaction](DATABASE.md#execution-transactions) can close the active attempt. This releases admission quota even if a local thread remains busy. Shutdown stops intake, allows 30 seconds by default for drain, requests interruption and waits up to one additional second. Java cannot force a handler to exit safely.
+
+The type registry binds validated JSON to four bounded functions. CSV validation and summarization each scan a line at a time. Only the result row carries an effect. See [handler contracts](API.md#execution-history-and-results). Phase 4 treats failures and timeouts as terminal. Scheduled jobs wait. Automatic retries, distributed leases, heartbeat recovery and Kafka remain future work. A crash after claim can leave a job RUNNING indefinitely.
 
 ## Scope and service contract
 
@@ -124,7 +155,7 @@ flowchart TD
 - Compare database time minus earliest due instant with a configurable misfire threshold. Proposed starting value is 5 seconds, to validate in Phase 5 against normal jitter and downtime. Ordinary poll delay within threshold produces a normal occurrence. Beyond threshold, FIRE_ONCE represents the missed window through now by one recovery occurrence keyed by the first missed instant. Record the coalesced range and advance to the first future cron instant. Bound catch-up computation without generating a backlog of jobs.
 - SKIP takes precedence when any active child exists, including a waiting retry. Record the skipped instant or range even when coalesced. Protect both occurrence uniqueness and the one-active-child rule in PostgreSQL. Proposed quota behavior records deferral, keeps the cursor due and delays the next check to avoid a hot loop. Re-evaluate misfire on readmission.
 - Pausing excludes future generation while existing jobs continue. Proposed resume and timing edits recompute from current database time without backfilling intentionally paused time. Serialize edits and generation on the schedule row.
-- HIGH, NORMAL and LOW express best-effort priority. Proposed weighted rotation across nonempty lanes with oldest first within each lane and periodic service for LOW applies to direct polling and publication. Test sustained HIGH pressure. No global ordering or preemption.
+- HIGH, NORMAL and LOW express best-effort priority. Weighted rotation across nonempty lanes with oldest first within each lane and periodic service for LOW applies to direct polling and publication. Test sustained HIGH pressure. No global ordering or preemption.
 
 ## Execution ownership
 

@@ -1,14 +1,17 @@
-# PostgreSQL schema — Phase 3
+# PostgreSQL schema — Phase 4
 
 [API guide](API.md) · [Target schema](ENGINEERING_BLUEPRINT.md#logical-data-model) · [Architecture decisions](ARCHITECTURE_DECISIONS.md)
 
-Flyway owns the schema. [V1](../backend/src/main/resources/db/migration/V1__accounts_and_admission.sql) creates users and active-job counters. [V2](../backend/src/main/resources/db/migration/V2__jobs.sql) creates jobs. Existing Phase 2 databases with empty Flyway history apply both on startup. Hibernate validates the mapped entities. Never enable automatic schema updates or edit applied migrations.
+Flyway owns the schema. [V1](../backend/src/main/resources/db/migration/V1__accounts_and_admission.sql) creates users and active-job counters. [V2](../backend/src/main/resources/db/migration/V2__jobs.sql) creates jobs. [V3](../backend/src/main/resources/db/migration/V3__execution.sql) adds attempts and results without rewriting existing jobs. Hibernate validates the mapped entities. Never enable automatic schema updates or edit applied migrations.
 
 ```mermaid
 erDiagram
     users ||--o{ jobs : owns
     users o|--o| job_capacity : reserves
     jobs o|--o{ jobs : replay_source
+    jobs ||--o{ job_attempts : records
+    jobs ||--o| job_results : commits
+    job_attempts ||--o| job_results : produces
     users {
         bigint id PK
         varchar email UK
@@ -41,7 +44,7 @@ The diagram highlights keys and operational fields. Identity BIGINT keys identif
 - **jobs** constrains types, priorities, lifecycle values, attempt counts, timeouts, nonnegative versions, paired keys and hashes, required timing fields and terminal finish times. Unique owner/key pairs permit multiple unkeyed jobs. A composite self-reference enforces same-owner replay. The service checks FAILED eligibility.
 - **job_capacity** uses unique user IDs with NULLS NOT DISTINCT so only one global row can exist. Every active job occupies one owner slot and one global slot. Negative counts are forbidden. Missing counters fail the transaction. Configurable limits default to 1,000 per owner and 20,000 overall.
 
-History indexes follow owner or system creation order with ID as the tie-breaker. Partial indexes narrow scans to failed jobs, due schedules, queued work and retry eligibility. Attempts, results, worker leases, cron identities and outbox storage belong to later migrations.
+History indexes follow owner or system creation order with ID as the tie-breaker. Partial indexes narrow scans to failed jobs, due schedules, queued work and retry eligibility. Worker leases, cron identities and outbox storage belong to later migrations.
 
 ## Acceptance and cancellation
 
@@ -81,3 +84,11 @@ LEFT JOIN active a ON c.user_id IS NULL OR a.user_id = c.user_id
 GROUP BY c.user_id, c.active_count
 HAVING c.active_count <> count(a.user_id);
 ```
+
+## Execution transactions
+
+1. An available worker thread locks one eligible QUEUED row with FOR UPDATE SKIP LOCKED, ordered by queued_at and id within priority. A conditional update increments attempt_count and ownership_version and timestamps RUNNING. The same transaction inserts the numbered job_attempts row with process UUID, version, start and fixed database deadline. Uniqueness covers job and attempt number, with a partial unique index for one open attempt. No quota changes occur.
+2. After commit the handler computes in memory without a connection. An exception produces a fixed failure classification. Raw exception text and submitted content stay out of failure summaries.
+3. Settlement locks the job and its matching attempt, checks RUNNING, owner, current attempt, worker and version, then locks global and owner counters in that order. On success it stages job_results. Its primary key permits one effect per job and the composite foreign key ties the producing attempt to that job. Both counter decrements are tentative. The final statement samples clock_timestamp() once to close the attempt and job and advance the ownership version. A normal outcome requires time strictly before the deadline. A timeout requires time at or after it. A missed guard rolls back all tentative changes. An expired completion then tries timeout in a fresh transaction.
+
+Cancellation and claim contend on the same row. A cancellation winner leaves no attempt. A claim winner retains both reservations and prevents cancellation. A stale finisher cannot release capacity again. The diagnostic above includes stranded RUNNING jobs, so also inspect unfinished attempts after an outage. No scanner repairs them in Phase 4.

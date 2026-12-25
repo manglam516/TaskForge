@@ -51,4 +51,16 @@ class JobController {
     Job.Summary replay(Principal principal, @PathVariable long id) {
         return jobs.replay(id, Long.parseLong(principal.getName()));
     }
+
+    @GetMapping("/{id}/attempts")
+    Page<JobService.Attempt> attempts(Principal principal, @PathVariable long id,
+                                      @RequestParam(defaultValue = "0") int offset,
+                                      @RequestParam(defaultValue = "20") int limit) {
+        return jobs.attempts(id, Long.parseLong(principal.getName()), offset, limit);
+    }
+
+    @GetMapping("/{id}/result")
+    JobService.Result result(Principal principal, @PathVariable long id) {
+        return jobs.result(id, Long.parseLong(principal.getName()));
+    }
 }

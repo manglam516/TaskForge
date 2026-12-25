@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import com.taskforge.api.Page;
 import com.taskforge.api.Problem;
+import com.taskforge.config.RuntimeProperties;
 import jakarta.persistence.EntityManager;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Email;
@@ -28,6 +29,7 @@ class IdentityService implements SmartInitializingSingleton {
                        @NotBlank @Size(min = 12, max = 72) String password) {}
     record Token(String accessToken, String tokenType, int expiresIn) {}
 
+    private final RuntimeProperties runtime;
     private final Accounts accounts;
     private final JdbcClient sql;
     private final EntityManager em;
@@ -43,7 +45,9 @@ class IdentityService implements SmartInitializingSingleton {
     private String adminPassword;
 
     IdentityService(Accounts accounts, JdbcClient sql, EntityManager em, PasswordEncoder passwords,
-                    JwtEncoder encoder, TransactionTemplate transactions, Validator validator) {
+                    JwtEncoder encoder, TransactionTemplate transactions, Validator validator,
+                    RuntimeProperties runtime) {
+        this.runtime = runtime;
         this.accounts = accounts;
         this.sql = sql;
         this.em = em;
@@ -56,7 +60,7 @@ class IdentityService implements SmartInitializingSingleton {
 
     @Override
     public void afterSingletonsInstantiated() {
-        if (adminEmail.isEmpty() && adminPassword.isEmpty()) return;
+        if (runtime.role() == RuntimeProperties.Role.WORKER || (adminEmail.isEmpty() && adminPassword.isEmpty())) return;
         var credentials = new Credentials(adminEmail, adminPassword);
         if (!validator.validate(credentials).isEmpty()) {
             throw new IllegalStateException("Invalid bootstrap credentials");

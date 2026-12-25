@@ -190,3 +190,15 @@ These records document approved design choices. Implementation status lives in t
 **Advantages.** Disabling an account blocks its issued tokens on subsequent requests. Database uniqueness protects the key independently of application code. Cancellation releases both slots atomically.
 
 **Trade-offs and consequences.** Authentication depends on database availability. The global lock can limit submission throughput. Measure contention before changing granularity. Maintain canonical request compatibility for retained keys. Bearer authentication uses no session cookies and grants no cross-origin access by default. Use HTTPS for public deployments.
+
+### ADR 015 — Direct execution before distributed recovery
+
+**Context.** Phase 4 needs to drain committed immediate work without overclaiming, starving low priority jobs or holding database connections during computation.
+
+**Decision and rationale.** Let each idle execution thread claim one row with SKIP LOCKED. Rotate priority preferences 4:2:1 per process. Use the job row as the serialization point with cancellation. A numbered attempt records the worker UUID, ownership version and fixed deadline. Register bounded functions by job type. Stage the result, including any simulated receipt, in the same transaction as attempt closure, job state and quota changes. Check database time after lock waits. Roll back expired completions before recording timeout. See the [execution walkthrough](ENGINEERING_BLUEPRINT.md#current-execution-walkthrough).
+
+**Alternatives.** Batch prefetch can strand work behind occupied threads. Strict HIGH-first ordering can starve LOW. Holding a transaction through the handler consumes connections and delays cancellation decisions. Returning a slot on future cancellation can exceed the configured concurrency when a handler ignores interruption.
+
+**Advantages.** Database uniqueness and conditional closure protect supported effects. A fixed pool bounds active computation. The timeout path can invalidate ownership independently of handler exit.
+
+**Trade-offs and consequences.** Idle polling costs queries. Fairness is approximate. A paused or crashed process can leave an open attempt and reserved quota. Interim failures and timeouts terminate the job even when attempts remain. The target retry policy, lease renewal and recovery protocol remain as specified in the blueprint. Manual replay creates a separate job and effect.

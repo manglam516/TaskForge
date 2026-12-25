@@ -1,12 +1,12 @@
-# TaskForge HTTP API — Phase 3
+# TaskForge HTTP API — Phase 4
 
 Start the [backend and database](../README.md#run-the-development-foundation). The development base URL is `http://127.0.0.1:8080/api/v1`. Send JSON with `Content-Type: application/json`. Resource IDs are decimal strings. Every operation except registration and login requires `Authorization: Bearer <accessToken>`. Never send credentials over public HTTP.
 
 ## Initial administrator
 
-Before first startup, supply both `TASKFORGE_ADMIN_EMAIL` and `TASKFORGE_ADMIN_PASSWORD` through the JVM environment. For example, on a trusted development host use a unique email and a random password generated with `openssl rand -hex 24`. Keep it in a password manager. Leave both unset or empty to skip provisioning.
+For API or ALL_IN_ONE startup, supply both `TASKFORGE_ADMIN_EMAIL` and `TASKFORGE_ADMIN_PASSWORD` through the JVM environment. For example, on a trusted development host use a unique email and a random password generated with `openssl rand -hex 24`. Keep it in a password manager. Leave both unset or empty to skip provisioning.
 
-Bootstrap serializes account creation and inserts an ADMIN only if none exists. Existing administrators retain their credentials. A colliding USER is never promoted. A malformed or incomplete pair fails startup. Remove both bootstrap variables from the environment and local file after provisioning, then restart. Keep the JWT signing secret separate. Avoid disabling the sole administrator.
+WORKER skips administrator bootstrap. Bootstrap serializes account creation and inserts an ADMIN only if none exists. Existing administrators retain their credentials. A colliding USER is never promoted. A malformed or incomplete pair fails startup. Remove both bootstrap variables from the environment and local file after provisioning, then restart. Keep the JWT signing secret separate. Avoid disabling the sole administrator.
 
 ## Operations
 
@@ -69,7 +69,7 @@ Eligibility does not guarantee a start. Even past timestamps enter SCHEDULED. Pr
 
 ### Payload validation
 
-The entire request is bounded to 128 KiB and the compact UTF-8 JSON payload to 64 KiB. Unknown properties, duplicate keys, invalid types and mixed timing modes are rejected. These are input contracts only. Processing is deferred.
+The entire request is bounded to 128 KiB and the compact UTF-8 JSON payload to 64 KiB. Unknown properties, duplicate keys, invalid types and mixed timing modes are rejected. Workers revalidate stored input.
 
 | Type | Payload example | Accepted form |
 |---|---|---|
@@ -77,6 +77,25 @@ The entire request is bounded to 128 KiB and the compact UTF-8 JSON payload to 6
 | CSV_PROCESSING | `{"csv":"name,count\\na,2"}` | Unquoted comma-separated text, nonempty header fields, 1–1,000 data rows, constant width up to 64 columns, fields up to 4,096 characters |
 | NOTIFICATION | `{"recipient":"demo","message":"ready"}` | Simulated recipient up to 128 ASCII letters, digits or characters from `_@.+-`, nonblank message up to 4,096 characters |
 | DEMO_TASK | `{"durationMs":500,"failFirstAttempts":1}` | Integer duration from zero to timeout in milliseconds, optional failure count from zero through maxAttempts |
+
+### Execution history and results
+
+| GET path | Access | Response |
+|---|---|---|
+| /jobs/{id}/attempts | Owner | 200 page, newest attempt first |
+| /jobs/{id}/result | Owner | 200 committed output or 409 RESULT_UNAVAILABLE |
+| /admin/jobs/{id}/attempts | ADMIN | Same page across owners |
+| /admin/jobs/{id}/result | ADMIN | Same result across owners |
+
+Missing or out-of-scope jobs return 404. Attempts use the standard offset and limit below. Before claim the page is empty. Each item includes attemptNumber, startedAt, deadlineAt, finishedAt, outcome, failureCode and failureSummary. A RUNNING attempt has no finish time. COMPLETED has one committed result. FAILED and TIMED_OUT both end the job in FAILED. Codes are HANDLER_FAILED, INTERRUPTED or TIMED_OUT. No automatic retries run yet, even with maxAttempts above one. A replay starts again at attempt one, so a positive failFirstAttempts fails again.
+
+Example successful response for the report above submitted without timing.
+
+```json
+{"result":{"rowCount":2,"total":19.25},"committedAt":"2026-12-25T10:00:00Z"}
+```
+
+Outputs are limited to 256 KiB compact UTF-8 JSON. Reports use exact decimal addition. CSV returns rowCount excluding the header and nonEmptyByColumn in header order. NOTIFICATION returns recipient and status SIMULATED. That receipt is the entire delivery effect. DEMO_TASK returns elapsedMs. Work at the exact timeout boundary may time out because the deadline includes finalization. Only QUEUED jobs run.
 
 ### Inspect and manage
 
@@ -86,7 +105,7 @@ For example, `GET /jobs?status=SCHEDULED&type=REPORT_GENERATION&priority=HIGH&of
 {"items":[],"offset":0,"limit":20,"total":0}
 ```
 
-Cancel and replay take no body. Cancel accepts SCHEDULED, QUEUED or RETRY_PENDING only. Replay requires FAILED and creates an independent immediate job with a fresh attempt budget. No public route can manufacture a failure. Owner endpoints always scope reads and writes to the caller, including administrators.
+Cancel and replay take no body. Cancel accepts SCHEDULED, QUEUED or RETRY_PENDING only. Replay requires FAILED and creates an independent immediate job with a fresh attempt budget. DEMO_TASK can simulate a failure. Owner endpoints always scope reads and writes to the caller, including administrators.
 
 ### Error contract
 

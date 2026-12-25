@@ -37,7 +37,7 @@ record Submission(Job.Type type, Job.Priority priority, String payload, int time
         if (CANONICAL.writeValueAsBytes(payload).length > 65536) {
             throw new Problem(413, "PAYLOAD_TOO_LARGE", "Payload exceeds 64 KiB.");
         }
-        validate(type, payload, timeout, attempts);
+        validate(type, payload, timeout, attempts, false);
 
         Integer delay = null;
         Instant at = null;
@@ -76,7 +76,7 @@ record Submission(Job.Type type, Job.Priority priority, String payload, int time
         }
     }
 
-    private static void validate(Job.Type type, JsonNode payload, int timeout, int attempts) {
+    static void validate(Job.Type type, JsonNode payload, int timeout, int attempts, boolean stored) {
         switch (type) {
             case DEMO_TASK -> {
                 fields(payload, "durationMs", "failFirstAttempts");
@@ -94,23 +94,25 @@ record Submission(Job.Type type, Job.Priority priority, String payload, int time
             case CSV_PROCESSING -> {
                 fields(payload, "csv");
                 String csv = text(payload, "csv", 65536);
-                String[] lines = csv.lines().limit(1002).toArray(String[]::new);
-                if (lines.length < 2 || lines.length > 1001 || csv.contains("\"")) {
-                    throw Problem.invalid("Use a header and 1–1000 unquoted CSV rows.");
-                }
-                int width = lines[0].split(",", -1).length;
-                for (int i = 0; i < lines.length; i++) {
-                    String line = lines[i];
-                    String[] cells = line.split(",", -1);
-                    if (line.isBlank() || width > 64 || cells.length != width) {
-                        throw Problem.invalid("Inconsistent CSV rows or too many columns.");
+                if (csv.contains("\"")) throw Problem.invalid("Expected unquoted CSV.");
+                var lines = csv.lines().iterator();
+                int width = 0;
+                int count = 0;
+                while (lines.hasNext()) {
+                    String line = lines.next();
+                    String[] cells = line.split(",", 65);
+                    if (count == 0) width = cells.length;
+                    if (count > 1000 || line.isBlank() || width > 64 || cells.length != width) {
+                        throw Problem.invalid("Invalid CSV dimensions.");
                     }
                     for (String cell : cells) {
-                        if (cell.length() > 4096 || (i == 0 && cell.isBlank())) {
+                        if (cell.length() > 4096 || (count == 0 && cell.isBlank())) {
                             throw Problem.invalid("Invalid CSV field.");
                         }
                     }
+                    count++;
                 }
+                if (count < 2) throw Problem.invalid("Expected a header and data.");
             }
             case REPORT_GENERATION -> {
                 fields(payload, "rows");
@@ -122,7 +124,7 @@ record Submission(Job.Type type, Job.Priority priority, String payload, int time
                     fields(row, "amount");
                     var amount = row.path("amount");
                     if (!amount.isNumber() || Math.abs((long) amount.decimalValue().scale()) > 12
-                            || amount.decimalValue().precision() > 18) {
+                            || (amount.decimalValue().precision() > 18 && !(stored && expandedAmount(amount)))) {
                         throw Problem.invalid("Expected bounded numeric amounts.");
                     }
                     // The same exact amount may arrive as an integer, decimal or exponent.
@@ -131,6 +133,12 @@ record Submission(Job.Type type, Job.Priority priority, String payload, int time
                 }
             }
         }
+    }
+
+    // PostgreSQL renders admitted exponent notation as expanded integers.
+    private static boolean expandedAmount(JsonNode amount) {
+        var n = amount.decimalValue().stripTrailingZeros();
+        return n.precision() + Math.max(0, -n.scale() - 12) <= 18;
     }
 
     private static void fields(JsonNode node, String... allowed) {

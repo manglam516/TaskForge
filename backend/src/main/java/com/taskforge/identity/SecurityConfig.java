@@ -6,6 +6,7 @@ import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
+import com.taskforge.config.RuntimeProperties;
 import com.taskforge.api.Problem;
 import com.taskforge.api.Problems;
 import org.springframework.context.annotation.Bean;
@@ -68,7 +69,12 @@ class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, Problems problems, Accounts accounts) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, Problems problems, Accounts accounts,
+                                 RuntimeProperties runtime) throws Exception {
+        if (runtime.role() == RuntimeProperties.Role.WORKER) {
+            return http.authorizeHttpRequests(auth -> auth.requestMatchers("/actuator/health").permitAll()
+                    .anyRequest().denyAll()).build();
+        }
         AuthenticationEntryPoint unauthorized = (request, response, error) -> {
             if (error instanceof DisabledException) {
                 problems.write(request, response, new Problem(403, "ACCOUNT_DISABLED", "Account disabled."));

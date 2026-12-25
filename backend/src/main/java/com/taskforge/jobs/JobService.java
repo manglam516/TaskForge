@@ -13,6 +13,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
@@ -87,17 +88,17 @@ class JobService {
         return new Accepted(em.find(Job.class, id).summary(), true);
     }
 
-    private int lockSystem() {
+    int lockSystem() {
         return sql.sql("SELECT active_count FROM job_capacity WHERE user_id IS NULL FOR UPDATE")
                 .query(Integer.class).single();
     }
 
-    private int lockUser(long owner) {
+    int lockUser(long owner) {
         return sql.sql("SELECT active_count FROM job_capacity WHERE user_id=? FOR UPDATE")
                 .param(owner).query(Integer.class).single();
     }
 
-    private void changeCapacity(long owner, int delta) {
+    void changeCapacity(long owner, int delta) {
         int rows = sql.sql("UPDATE job_capacity SET active_count=active_count+? WHERE user_id IS NULL OR user_id=?")
                 .params(delta, owner).update();
         if (rows != 2) throw new IllegalStateException("Missing capacity row");
@@ -132,6 +133,35 @@ class JobService {
         if (scope != null) query.setParameter("owner", scope);
         if (lock) query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
         return query.getResultList().stream().findFirst().orElseThrow(Problem::missing);
+    }
+
+    record Attempt(int attemptNumber, Instant startedAt, Instant deadlineAt, Instant finishedAt,
+                   String outcome, String failureCode, String failureSummary) {}
+
+    @Transactional(readOnly = true)
+    public Page<Attempt> attempts(long id, Long scope, int offset, int limit) {
+        find(id, scope, false);
+        Page.check(offset, limit);
+        // At most ten rows. Slice one snapshot so total and items always agree.
+        var rows = sql.sql("""
+                SELECT attempt_number,started_at,deadline_at,finished_at,outcome,failure_code,failure_summary
+                FROM job_attempts WHERE job_id=? ORDER BY attempt_number DESC
+                """).param(id).query((r, i) -> {
+                    var end = r.getTimestamp(4);
+                    return new Attempt(r.getInt(1), r.getTimestamp(2).toInstant(), r.getTimestamp(3).toInstant(),
+                            end == null ? null : end.toInstant(), r.getString(5), r.getString(6), r.getString(7));
+                }).list();
+        return new Page<>(rows.stream().skip(offset).limit(limit).toList(), offset, limit, rows.size());
+    }
+
+    record Result(JsonNode result, Instant committedAt) {}
+
+    @Transactional(readOnly = true)
+    public Result result(long id, Long scope) {
+        find(id, scope, false);
+        return sql.sql("SELECT result, committed_at FROM job_results WHERE job_id=?").param(id)
+                .query((r, i) -> new Result(mapper.readTree(r.getString(1)), r.getTimestamp(2).toInstant()))
+                .optional().orElseThrow(() -> new Problem(409, "RESULT_UNAVAILABLE", "No committed result."));
     }
 
     record Filters(Job.State status, Job.Type type, Job.Priority priority, Instant from, Instant to,

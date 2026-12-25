@@ -38,4 +38,16 @@ class AdminJobs {
     Job.Summary replay(@PathVariable long id) {
         return jobs.replay(id, null);
     }
+
+    @GetMapping("/jobs/{id}/attempts")
+    Page<JobService.Attempt> attempts(@PathVariable long id,
+                                      @RequestParam(defaultValue = "0") int offset,
+                                      @RequestParam(defaultValue = "20") int limit) {
+        return jobs.attempts(id, null, offset, limit);
+    }
+
+    @GetMapping("/jobs/{id}/result")
+    JobService.Result result(@PathVariable long id) {
+        return jobs.result(id, null);
+    }
 }

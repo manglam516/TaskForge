@@ -13,12 +13,12 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 
 @Testcontainers
-abstract class PostgresTest {
+public abstract class PostgresTest {
     static final String PASSWORD = java.util.UUID.randomUUID().toString();
     @Container
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17.12");
 
-    static ConfigurableApplicationContext application;
+    protected static ConfigurableApplicationContext application;
 
     @BeforeAll
     static void start() {
@@ -27,6 +27,7 @@ abstract class PostgresTest {
                 .initializers(context -> context.getEnvironment().getPropertySources().addFirst(
                         new MapPropertySource("container", Map.of(
                                 "server.port", 0,
+                                "taskforge.role", "API",
                                 "TASKFORGE_JWT_SECRET", java.util.Base64.getEncoder().encodeToString(
                                         new java.security.SecureRandom().generateSeed(32)),
                                 "TASKFORGE_ADMIN_EMAIL", "admin@example.org",
