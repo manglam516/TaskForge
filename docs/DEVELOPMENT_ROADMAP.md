@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1–5 complete. Verified overall completion is 45%.** Phase 6 is implemented locally pending final verification. Phases 7–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Phases 1–6 complete. Verified overall completion is 60%.** Phases 7–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -83,7 +83,7 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 - **Acceptance** — Every new queue transition commits intent atomically. Recovery drains pending events and unresolved offsets remain replayable.
 - **Documentation updates** — Record event version, topic settings, cutover and publisher recovery procedures.
 
-**Implementation checkpoint** — [Messaging](MESSAGING.md) documents the V5 cutover, publication claims, offset discipline and evidence-based repair. Local coverage includes publisher contention, interruption, broker outage, redelivery, rebalancing and DLT behavior. The 60% target remains pending final verification. No distributed lease or execution retry processing is enabled.
+**Verification checkpoint** — [Messaging](MESSAGING.md) documents the V5 cutover, publication claims, offset discipline and evidence-based repair. Local coverage includes publisher contention, interruption, broker outage, redelivery, rebalancing and DLT behavior. Java 21 clean verification passed all 70 tests with PostgreSQL and Kafka Testcontainers. Packaged checks exercised migration, broker restart, bounded drain and capacity reconciliation. [Hosted CI for e65c2a0](https://github.com/manglam516/TaskForge/actions/runs/51805654729) passed. No distributed lease or execution retry processing is enabled.
 
 ## Phase 7 — Distributed Worker Coordination (75%)
 

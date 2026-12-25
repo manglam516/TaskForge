@@ -4,7 +4,7 @@
 
 TaskForge is a planned distributed job scheduler and task execution engine. Its central engineering problem is the gap between accepting work and finishing it. An API can lose a response after committing a job, a broker can deliver a message twice, and a worker can resume after another worker has taken over. TaskForge will make each decision recoverable from durable state.
 
-**Verified overall completion is 45%. Phases 1–5 are complete.** Phase 6 is implemented locally pending final verification.
+**Verified overall completion is 60%. Phases 1–6 are complete.**
 
 ## Run the development foundation
 
