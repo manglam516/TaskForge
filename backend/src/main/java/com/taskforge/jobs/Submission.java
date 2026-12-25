@@ -21,6 +21,10 @@ record Submission(Job.Type type, Job.Priority priority, String payload, int time
             .enable(JsonNodeFeature.WRITE_PROPERTIES_SORTED).build();
 
     static Submission parse(JsonNode body) {
+        return parse(body, false);
+    }
+
+    static Submission parse(JsonNode body, boolean storedPayload) {
         fields(body, "type", "priority", "payload", "timeoutSeconds", "maxAttempts", "timing");
         Job.Type type;
         Job.Priority priority;
@@ -37,7 +41,7 @@ record Submission(Job.Type type, Job.Priority priority, String payload, int time
         if (CANONICAL.writeValueAsBytes(payload).length > 65536) {
             throw new Problem(413, "PAYLOAD_TOO_LARGE", "Payload exceeds 64 KiB.");
         }
-        validate(type, payload, timeout, attempts, false);
+        validate(type, payload, timeout, attempts, storedPayload);
 
         Integer delay = null;
         Instant at = null;
@@ -141,13 +145,13 @@ record Submission(Job.Type type, Job.Priority priority, String payload, int time
         return n.precision() + Math.max(0, -n.scale() - 12) <= 18;
     }
 
-    private static void fields(JsonNode node, String... allowed) {
+    static void fields(JsonNode node, String... allowed) {
         if (!node.isObject() || !Set.of(allowed).containsAll(node.propertyNames())) {
             throw Problem.invalid("Unexpected fields or object shape.");
         }
     }
 
-    private static String text(JsonNode node, String name, int max) {
+    static String text(JsonNode node, String name, int max) {
         JsonNode value = node.path(name);
         if (!value.isString() || value.asString().isBlank() || value.asString().length() > max
                 || value.asString().indexOf(0) >= 0 || !StandardCharsets.UTF_8.newEncoder().canEncode(value.asString())) {

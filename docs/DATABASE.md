@@ -1,4 +1,4 @@
-# PostgreSQL schema — Phase 4
+# PostgreSQL schema — Phase 5
 
 [API guide](API.md) · [Target schema](ENGINEERING_BLUEPRINT.md#logical-data-model) · [Architecture decisions](ARCHITECTURE_DECISIONS.md)
 
@@ -7,6 +7,9 @@ Flyway owns the schema. [V1](../backend/src/main/resources/db/migration/V1__acco
 ```mermaid
 erDiagram
     users ||--o{ jobs : owns
+    users ||--o{ schedules : owns
+    schedules o|--o{ jobs : generates
+    schedules ||--o{ schedule_events : records
     users o|--o| job_capacity : reserves
     jobs o|--o{ jobs : replay_source
     jobs ||--o{ job_attempts : records
@@ -31,6 +34,24 @@ erDiagram
         varchar idempotency_key
         varchar request_hash
         bigint replay_of_job_id FK
+        bigint schedule_id FK
+        timestamptz occurrence_at
+    }
+    schedules {
+        bigint id PK
+        bigint user_id FK
+        varchar state
+        varchar cron
+        varchar zone
+        timestamptz next_fire_at
+        timestamptz next_check_at
+    }
+    schedule_events {
+        bigint id PK
+        bigint schedule_id FK
+        varchar kind
+        timestamptz occurrence_at
+        timestamptz range_end
     }
     job_capacity {
         bigint user_id FK
@@ -38,13 +59,13 @@ erDiagram
     }
 ```
 
-The diagram highlights keys and operational fields. Identity BIGINT keys identify users and jobs. Absolute times use TIMESTAMPTZ. JSONB stores validated handler data. The application measures compact JSON before storage because PostgreSQL's binary representation and rendered whitespace differ from input bytes.
+The diagram highlights keys and operational fields. Identity BIGINT keys identify users, jobs, schedules and events. Absolute times use TIMESTAMPTZ. JSONB stores validated handler data. The application measures compact JSON before storage because PostgreSQL's binary representation and rendered whitespace differ from input bytes.
 
 - **users** stores unique lowercase emails, BCrypt hashes, constrained roles and account states, creation and update times. A registration transaction also creates its zero-count capacity row.
 - **jobs** constrains types, priorities, lifecycle values, attempt counts, timeouts, nonnegative versions, paired keys and hashes, required timing fields and terminal finish times. Unique owner/key pairs permit multiple unkeyed jobs. A composite self-reference enforces same-owner replay. The service checks FAILED eligibility.
 - **job_capacity** uses unique user IDs with NULLS NOT DISTINCT so only one global row can exist. Every active job occupies one owner slot and one global slot. Negative counts are forbidden. Missing counters fail the transaction. Configurable limits default to 1,000 per owner and 20,000 overall.
 
-History indexes follow owner or system creation order with ID as the tie-breaker. Partial indexes narrow scans to failed jobs, due schedules, queued work and retry eligibility. Worker leases, cron identities and outbox storage belong to later migrations.
+History indexes follow owner or system creation order with ID as the tie-breaker. Partial indexes narrow scans to failed jobs, due schedules, queued work and retry eligibility. Worker leases and outbox storage belong to later migrations.
 
 ## Acceptance and cancellation
 
@@ -91,4 +112,12 @@ HAVING c.active_count <> count(a.user_id);
 2. After commit the handler computes in memory without a connection. An exception produces a fixed failure classification. Raw exception text and submitted content stay out of failure summaries.
 3. Settlement locks the job and its matching attempt, checks RUNNING, owner, current attempt, worker and version, then locks global and owner counters in that order. On success it stages job_results. Its primary key permits one effect per job and the composite foreign key ties the producing attempt to that job. Both counter decrements are tentative. The final statement samples clock_timestamp() once to close the attempt and job and advance the ownership version. A normal outcome requires time strictly before the deadline. A timeout requires time at or after it. A missed guard rolls back all tentative changes. An expired completion then tries timeout in a fresh transaction.
 
-Cancellation and claim contend on the same row. A cancellation winner leaves no attempt. A claim winner retains both reservations and prevents cancellation. A stale finisher cannot release capacity again. The diagnostic above includes stranded RUNNING jobs, so also inspect unfinished attempts after an outage. No scanner repairs them in Phase 4.
+Cancellation and claim contend on the same row. A cancellation winner leaves no attempt. A claim winner retains both reservations and prevents cancellation. A stale finisher cannot release capacity again. The diagnostic above includes stranded RUNNING jobs, so also inspect unfinished attempts after an outage. No scanner repairs them in Phase 5.
+
+## Scheduling transactions
+
+[V4](../backend/src/main/resources/db/migration/V4__scheduling.sql) adds schedules, schedule_events and nullable job links. Existing jobs retain their state and capacity. A composite owner foreign key binds each generated job to its schedule. The occurrence pair is all-or-nothing and forbidden on replay. Unique (schedule_id, occurrence_at) survives cancellation and completion. A partial unique index allows only one active child across all four nonterminal states.
+
+Enabled schedules are indexed by next_check_at and ID. The check may move later than next_fire_at under quota pressure. Schedule lists use owner history order and jobs and events use schedule history order. Event ranges cannot end before their occurrence.
+
+One-time promotion uses the existing due index and no counter updates. Recurrence locks one schedule before the global and owner counters. Child insertion, capacity, events and cursor commit together. Enabled slots use a fresh count after locking the owner counter on creation or resume. Pause and edits serialize on the schedule. See [transaction diagrams](SCHEDULING.md).

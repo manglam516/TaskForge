@@ -48,7 +48,7 @@ class ApiTest extends PostgresTest {
 
     @BeforeEach
     void reset() {
-        db.execute("TRUNCATE jobs CASCADE");
+        db.execute("TRUNCATE schedules CASCADE");
         db.update("UPDATE job_capacity SET active_count=0");
         db.update("UPDATE users SET status='ACTIVE'");
     }
@@ -443,5 +443,52 @@ class ApiTest extends PostgresTest {
         assertThat(get("/admin" + path + "/result", admin).expect(200).at("/result/elapsedMs").asInt()).isEqualTo(10);
         get(path + "/result", alice).expect(200);
         get("/admin" + path + "/attempts", admin).expect(200);
+    }
+
+    @Test
+    void scheduleManagement() throws Exception {
+        String path = "/schedules";
+        String body = DEMO.replace("{\"type\"", "{\"cron\":\"0 * * * * *\",\"type\"");
+        request("POST", path, null, body, null).expect(401);
+        request("POST", path, alice, body.replace("0 *", "*/10 *"), null).expect(400);
+        request("POST", path, alice, body.replace("\"cron\"", "\"zone\":\"Nowhere\",\"cron\""), null).expect(400);
+        for (String invalid : List.of("0 * * * *", "60 * * * * *", "0 0 0 31 2 *", "0,30 * * * * *", "@daily")) {
+            request("POST", path, alice, body.replace("0 * * * * *", invalid), null).expect(400);
+        }
+        var created = request("POST", path, alice, body, null).expect(201);
+        assertThat(created.get("zone").asString()).isEqualTo("UTC");
+        String item = path + "/" + created.get("id").asString();
+        for (String suffix : List.of("", "/jobs", "/events")) {
+            request("GET", item + suffix, bob, null, null).expect(404);
+            request("GET", item + suffix, alice, null, null).expect(200);
+        }
+        request("POST", item + "/pause", bob, null, null).expect(404);
+        request("PATCH", item, bob, "{}", null).expect(404);
+        request("PATCH", item, alice, "{\"timeoutSeconds\":0}", null).expect(400);
+        request("PATCH", item, alice, "{\"timing\":{}}", null).expect(400);
+        var patch = request("PATCH", item, alice, "{\"zone\":\"Asia/Kolkata\",\"priority\":\"HIGH\"}", null).expect(200);
+        assertThat(patch.get("priority").asString()).isEqualTo("HIGH");
+        request("POST", item + "/pause", alice, null, null).expect(200);
+        request("POST", item + "/pause", alice, null, null).expect(409);
+        request("GET", item + "/events?limit=101", alice, null, null).expect(400);
+        var page = request("GET", path + "?state=PAUSED&type=DEMO_TASK&limit=1", alice, null, null).expect(200);
+        assertThat(page.get("total").asInt()).isOne();
+        request("POST", item + "/resume", bob, null, null).expect(404);
+        request("POST", item + "/resume", alice, null, null).expect(200);
+        request("POST", item + "/resume", alice, null, null).expect(409);
+        request("POST", item + "/pause", alice, null, null).expect(200);
+        request("GET", item + "/jobs?offset=-1", alice, null, null).expect(400);
+        request("GET", path + "?limit=0", alice, null, null).expect(400);
+        for (int i = 0; i < 19; i++) request("POST", path, alice, body, null).expect(201);
+        var second = request("GET", path + "?offset=19&limit=1", alice, null, null).expect(200);
+        assertThat(second.get("items").get(0).get("id")).isEqualTo(created.get("id"));
+        assertThat(request("GET", path, bob, null, null).expect(200).get("total").asInt()).isZero();
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var create = pool.submit(() -> request("POST", path, alice, body, null).status());
+            var resume = pool.submit(() -> request("POST", item + "/resume", alice, null, null).status());
+            assertThat(List.of(create.get(), resume.get())).containsExactlyInAnyOrderElementsOf(
+                    create.get() == 201 ? List.of(201, 429) : List.of(429, 200));
+        }
+        request("POST", path, alice, body, null).expect(429);
     }
 }

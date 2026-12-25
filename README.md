@@ -4,15 +4,15 @@
 
 TaskForge is a planned distributed job scheduler and task execution engine. Its central engineering problem is the gap between accepting work and finishing it. An API can lose a response after committing a job, a broker can deliver a message twice, and a worker can resume after another worker has taken over. TaskForge will make each decision recoverable from durable state.
 
-**Verified overall completion is 35%. Phases 1–4 are complete.** Phase 5 has not started.
+**Verified overall completion is 45%. Phases 1–5 are complete.**
 
 ## Run the development foundation
 
-Spring MVC and Spring Security provide registration, login, private job management and administrator operations. Compose runs PostgreSQL. By default four threads claim QUEUED jobs, including any backlog from Phase 3. Set TASKFORGE_ROLE=API before startup to leave the queue untouched. Timed jobs stay SCHEDULED even when overdue.
+Spring MVC and Spring Security provide registration, login, private job management and administrator operations. Compose runs PostgreSQL. By default four threads claim QUEUED jobs, including any backlog from Phase 3. Set TASKFORGE_ROLE=API before startup to leave the queue untouched. The [scheduler](docs/SCHEDULING.md) promotes delayed and timestamp jobs and generates recurring jobs from zoned cron schedules. Starting ALL_IN_ONE also processes overdue work.
 
 To try execution, submit the [sample report](docs/API.md#sign-in-and-submit) without its timing field. Follow the returned ID with GET /api/v1/jobs/{id}/attempts and /api/v1/jobs/{id}/result. The total is 19.25. Notifications only create database receipts. Failures and timeouts end the job in FAILED for now. A process crash or persistence outage can strand RUNNING work and its quota reservations. There is no automatic recovery or retry processing.
 
-See the [API guide](docs/API.md) for the 15 implemented operations and [database guide](docs/DATABASE.md) for migrations and transaction boundaries.
+See the [API guide](docs/API.md) for the 27 implemented operations and [database guide](docs/DATABASE.md) for migrations and transaction boundaries.
 
 Install a Java 21 JDK and Docker with Compose v2 or newer. Start Docker and check `java -version`, `docker info` and `docker compose version`. On macOS with multiple JDKs, run `export JAVA_HOME=$(/usr/libexec/java_home -v 21)` and `export PATH="$JAVA_HOME/bin:$PATH"`. The Maven Wrapper downloads Maven on first use. Use `mvnw.cmd` on Windows.
 
@@ -61,7 +61,10 @@ The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build
 | DB_HOST, POSTGRES_PORT | 127.0.0.1 and 5432 on the host. The container listens internally on 5432 |
 | SERVER_PORT | 8080 on loopback in the dev profile |
 | SPRING_PROFILES_ACTIVE | dev for host development. Integration tests activate test |
-| TASKFORGE_ROLE | ALL_IN_ONE runs API and execution by default. API disables polling. WORKER polls and permits only HTTP health checks |
+| TASKFORGE_ROLE | ALL_IN_ONE runs all three roles by default. API serves requests. SCHEDULER polls deadlines. WORKER executes queued jobs. The latter two expose only health |
+| TASKFORGE_SCHEDULER_POLLMILLIS | Delay between passes in ms, 1–60000, default 500 |
+| TASKFORGE_SCHEDULER_BATCHSIZE | Rows per source per pass, 1–1000, default 100 |
+| TASKFORGE_SCHEDULER_MISFIREMILLIS | Lateness threshold in ms, 1–59999, default 5000 |
 | TASKFORGE_EXECUTION_THREADS | 1–64 execution slots per JVM, default 4 |
 | TASKFORGE_EXECUTION_POLLMILLIS | Idle poll wait from 1 to 60000 ms, default 250 |
 | TASKFORGE_EXECUTION_DRAINSECONDS | Graceful drain from 0 to 300 seconds, default 30 |
@@ -72,14 +75,13 @@ The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build
 - **Port conflict** — Change the host port in `.env`, reload variables, rerun Compose and restart the JVM. Adjust the health URL accordingly.
 - **Authentication failure** — Check exported values and the original volume credentials. Changing environment variables cannot reset an initialized database password. Preserve the volume and restore matching credentials.
 - **Docker unavailable** — Start the engine, verify the active context with `docker info` and check image registry access. Testcontainers requires permission to create containers.
-- **Schema validation failure** — Confirm the correct database and all three Flyway migrations. Preserve existing history and keep Hibernate in validate mode.
+- **Schema validation failure** — Confirm the correct database and all four Flyway migrations. Preserve existing history and keep Hibernate in validate mode.
 
 See [ADR 013](docs/ARCHITECTURE_DECISIONS.md#adr-013--phase-2-version-baseline) for pinned versions and trade-offs.
 
-## Planned capabilities beyond Phase 4
+## Planned capabilities beyond Phase 5
 
 - Expose the existing APIs through a React dashboard.
-- Run after a delay, at a timestamp or on a recurring cron schedule. Inspect attempts, results, skipped occurrences and failures.
 - Scale workers independently, reclaim expired leases and fence stale writes. Support manual replay with a separate history.
 - Give owners private job and schedule views and administrators system-wide management and monitoring.
 

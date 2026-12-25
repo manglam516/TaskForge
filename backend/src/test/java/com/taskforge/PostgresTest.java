@@ -21,13 +21,17 @@ public abstract class PostgresTest {
     protected static ConfigurableApplicationContext application;
 
     @BeforeAll
-    static void start() {
+    protected static void start() {
+        startRole("API");
+    }
+
+    protected static void startRole(String role) {
         application = new SpringApplicationBuilder(TaskForgeApplication.class)
                 .profiles("test")
                 .initializers(context -> context.getEnvironment().getPropertySources().addFirst(
                         new MapPropertySource("container", Map.of(
                                 "server.port", 0,
-                                "taskforge.role", "API",
+                                "taskforge.role", role,
                                 "TASKFORGE_JWT_SECRET", java.util.Base64.getEncoder().encodeToString(
                                         new java.security.SecureRandom().generateSeed(32)),
                                 "TASKFORGE_ADMIN_EMAIL", "admin@example.org",
@@ -41,7 +45,7 @@ public abstract class PostgresTest {
     }
 
     @AfterAll
-    static void stop() {
+    protected static void stop() {
         if (application != null) {
             application.close();
         }

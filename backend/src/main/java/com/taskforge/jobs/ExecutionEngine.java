@@ -39,7 +39,7 @@ class ExecutionEngine {
 
     @EventListener(ApplicationReadyEvent.class)
     void start() {
-        if (runtime.role() == RuntimeProperties.Role.API) return;
+        if (runtime.role() != RuntimeProperties.Role.WORKER && runtime.role() != RuntimeProperties.Role.ALL_IN_ONE) return;
         for (int i = 0; i < settings.threads(); i++) workers.execute(this::poll);
     }
 

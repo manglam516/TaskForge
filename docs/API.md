@@ -1,4 +1,4 @@
-# TaskForge HTTP API — Phase 4
+# TaskForge HTTP API — Phase 5
 
 Start the [backend and database](../README.md#run-the-development-foundation). The development base URL is `http://127.0.0.1:8080/api/v1`. Send JSON with `Content-Type: application/json`. Resource IDs are decimal strings. Every operation except registration and login requires `Authorization: Bearer <accessToken>`. Never send credentials over public HTTP.
 
@@ -6,7 +6,7 @@ Start the [backend and database](../README.md#run-the-development-foundation). T
 
 For API or ALL_IN_ONE startup, supply both `TASKFORGE_ADMIN_EMAIL` and `TASKFORGE_ADMIN_PASSWORD` through the JVM environment. For example, on a trusted development host use a unique email and a random password generated with `openssl rand -hex 24`. Keep it in a password manager. Leave both unset or empty to skip provisioning.
 
-WORKER skips administrator bootstrap. Bootstrap serializes account creation and inserts an ADMIN only if none exists. Existing administrators retain their credentials. A colliding USER is never promoted. A malformed or incomplete pair fails startup. Remove both bootstrap variables from the environment and local file after provisioning, then restart. Keep the JWT signing secret separate. Avoid disabling the sole administrator.
+WORKER and SCHEDULER skip administrator bootstrap. Bootstrap serializes account creation and inserts an ADMIN only if none exists. Existing administrators retain their credentials. A colliding USER is never promoted. A malformed or incomplete pair fails startup. Remove both bootstrap variables from the environment and local file after provisioning, then restart. Keep the JWT signing secret separate. Avoid disabling the sole administrator.
 
 ## Operations
 
@@ -116,3 +116,30 @@ RFC 9457 errors use `application/problem+json`. The correlation ID is repeated i
 ```
 
 Expect 400 for invalid input, 401 for invalid credentials or tokens, 403 for disabled accounts or insufficient roles, 404 for missing or inaccessible jobs, 409 for conflicts, 413 for size violations, 429 for admission limits and 503 for unavailable persistence. Reuse the original key when retrying an uncertain submission.
+
+### Recurring schedules
+
+Every route below uses the authenticated owner, including for administrators. A missing or foreign schedule returns 404. Use the standard offset and limit on all three lists.
+
+| Method and path | Success |
+|---|---|
+| POST /schedules | 201 enabled schedule |
+| GET /schedules | 200 page, optional state (ENABLED or PAUSED) and type |
+| GET /schedules/{id} | 200 schedule with template, state and cursor |
+| PATCH /schedules/{id} | 200 updated schedule |
+| POST /schedules/{id}/pause | 200 paused schedule |
+| POST /schedules/{id}/resume | 200 enabled schedule |
+| GET /schedules/{id}/jobs | 200 generated summaries with standard job filters |
+| GET /schedules/{id}/events | 200 decisions, newest first |
+
+Example creation body
+
+~~~json
+{"type":"DEMO_TASK","payload":{"durationMs":500},"cron":"0 */5 * * * *","zone":"Asia/Kolkata"}
+~~~
+
+Use the job fields and limits above, replacing timing with cron and optional zone (UTC by default). Supply six Spring fields starting with one fixed numeric second, up to 256 characters total. Use an IANA zone name up to 128 characters. Responses add id, userId, state, nextFireAt, nextCheckAt, createdAt and updatedAt. All instants are absolute. Invalid templates and empty patches return 400. At 20 enabled schedules, creation and resume return 429 SCHEDULE_QUOTA_EXCEEDED. Repeating the current state returns 409 SCHEDULE_STATE.
+
+PATCH accepts a nonempty subset of creation fields. Supply the whole payload when changing it. Existing jobs retain their snapshots. Resume and timing changes start from database time. Pause and resume need no body. Job summaries and details include scheduleId and occurrenceAt for generated work. Replays have no schedule relationship.
+
+Events include id, kind, reason, occurrenceAt, rangeEnd and createdAt. Kinds and reasons are SKIPPED/OVERLAP, COALESCED/MISFIRE and DEFERRED/JOB_QUOTA. See [scheduling examples](SCHEDULING.md) for range semantics.

@@ -66,7 +66,7 @@ These records document approved design choices. Implementation status lives in t
 
 **Advantages.** Recoverable cursors, independent occurrence histories and inspectable skips.
 
-**Trade-offs and consequences.** Polling adds latency and query load. Some occurrences intentionally produce no work. Validate DST and misfire thresholds before accepting Phase 5.
+**Trade-offs and consequences.** Polling adds latency and query load. Some occurrences intentionally produce no work. [Phase 5 scheduling](SCHEDULING.md) uses a fixed numeric second and searches local Spring matches within successive UTC offset segments. This preserves both fold instants and avoids inventing gap matches. SKIP takes precedence over FIRE_ONCE. Five seconds of tolerated lateness covers ten nominal poll intervals. Quota deferral preserves the original cursor with a separate five-second rescan delay. One transaction per recurring decision limits lock lifetimes at the cost of additional round trips. Production jitter remains to be measured.
 
 ### ADR 006 — Capacity-first claims and fenced leases
 

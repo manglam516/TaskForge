@@ -65,10 +65,9 @@ class JobService {
                 return new Accepted(job.summary(), false);
             }
         }
-        if (systemCount >= limits.system() || userCount >= limits.user()) {
+        if (!reserve(owner, systemCount, userCount)) {
             throw new Problem(429, "JOB_QUOTA_EXCEEDED", "Active job limit reached.");
         }
-        changeCapacity(owner, 1);
         boolean immediate = request.delaySeconds() == null && request.at() == null;
         long id = sql.sql("""
                 INSERT INTO jobs(user_id,type,priority,payload,timeout_seconds,max_attempts,state,
@@ -86,6 +85,16 @@ class JobService {
                 .param("delay", request.delaySeconds()).param("key", key).param("hash", hash)
                 .param("source", replay).query(Long.class).single();
         return new Accepted(em.find(Job.class, id).summary(), true);
+    }
+
+    boolean reserveOccurrence(long owner) {
+        return reserve(owner, lockSystem(), lockUser(owner));
+    }
+
+    private boolean reserve(long owner, int systemCount, int userCount) {
+        if (systemCount >= limits.system() || userCount >= limits.user()) return false;
+        changeCapacity(owner, 1);
+        return true;
     }
 
     int lockSystem() {
@@ -169,6 +178,10 @@ class JobService {
 
     @Transactional(readOnly = true)
     public Page<Job.Summary> list(Long scope, Filters filters, boolean deadLetter) {
+        return list(scope, filters, deadLetter, null);
+    }
+
+    Page<Job.Summary> list(Long scope, Filters filters, boolean deadLetter, Long scheduleId) {
         int offset = Objects.requireNonNullElse(filters.offset(), 0);
         int limit = Objects.requireNonNullElse(filters.limit(), 20);
         Page.check(offset, limit);
@@ -179,6 +192,7 @@ class JobService {
             throw Problem.invalid("The dead-letter registry contains FAILED jobs only.");
         }
         Map<String, Object> params = new LinkedHashMap<>();
+        if (scheduleId != null) params.put("scheduleId", scheduleId);
         if (scope != null) params.put("userId", scope);
         if (deadLetter || filters.status() != null) params.put("state", deadLetter ? Job.State.FAILED : filters.status());
         if (filters.type() != null) params.put("type", filters.type());

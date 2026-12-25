@@ -4,11 +4,11 @@
 
 This document specifies intended behavior. Examples, wire field names, additional tie-breakers and details explicitly marked proposed are design proposals. Performance and reliability criteria await measurement.
 
-## Phase 4 implementation boundary
+## Phase 5 implementation boundary
 
-The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL service in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. API serves requests, WORKER executes jobs with health-only HTTP access and ALL_IN_ONE enables both.
+The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL service in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. API serves requests, WORKER executes jobs with health-only HTTP access and SCHEDULER polls deadlines with health-only HTTP access. ALL_IN_ONE enables all three.
 
-Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. V3 adds attempts and results. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
+Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. V3 adds attempts and results. V4 persists schedules, child identities and events. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
 
 The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The rest of the blueprint after the execution walkthrough describes the full target system.
 
@@ -41,7 +41,7 @@ sequenceDiagram
 
 The fixed pool uses direct handoff. Each thread runs one polling loop and executes its own cancellable task inline. A separate timer pool can settle timeout while computation unwinds. Database time decides the outcome. Only one [guarded transaction](DATABASE.md#execution-transactions) can close the active attempt. This releases admission quota even if a local thread remains busy. Shutdown stops intake, allows 30 seconds by default for drain, requests interruption and waits up to one additional second. Java cannot force a handler to exit safely.
 
-The type registry binds validated JSON to four bounded functions. CSV validation and summarization each scan a line at a time. Only the result row carries an effect. See [handler contracts](API.md#execution-history-and-results). Phase 4 treats failures and timeouts as terminal. Scheduled jobs wait. Automatic retries, distributed leases, heartbeat recovery and Kafka remain future work. A crash after claim can leave a job RUNNING indefinitely.
+The type registry binds validated JSON to four bounded functions. CSV validation and summarization each scan a line at a time. Only the result row carries an effect. See [handler contracts](API.md#execution-history-and-results). Phase 4 treats failures and timeouts as terminal. Due jobs now enter the same queue through the [scheduling engine](SCHEDULING.md). Automatic retries, distributed leases, heartbeat recovery and Kafka remain future work. A crash after claim can leave a job RUNNING indefinitely.
 
 ## Scope and service contract
 
@@ -150,11 +150,11 @@ flowchart TD
     Create --> Intent
 ```
 
-- Use Spring-compatible six-field cron (seconds through day of week), IANA zones defaulting to UTC, minimum interval 60 seconds. Proposed validation restricts seconds to one fixed value and checks successive actual instants including zone transitions. Reject expressions that cannot meet the bound.
-- Proposed DST policy skips nonexistent local times and treats both offsets of a repeated local time as distinct instants subject to overlap and misfire rules. Compute from the last cursor in zone, persist the next absolute instant. Test spring gaps, autumn repeats, UTC, non-hour shifts, minimum spacing and restart between repeated instants against the selected Spring version.
-- Compare database time minus earliest due instant with a configurable misfire threshold. Proposed starting value is 5 seconds, to validate in Phase 5 against normal jitter and downtime. Ordinary poll delay within threshold produces a normal occurrence. Beyond threshold, FIRE_ONCE represents the missed window through now by one recovery occurrence keyed by the first missed instant. Record the coalesced range and advance to the first future cron instant. Bound catch-up computation without generating a backlog of jobs.
-- SKIP takes precedence when any active child exists, including a waiting retry. Record the skipped instant or range even when coalesced. Protect both occurrence uniqueness and the one-active-child rule in PostgreSQL. Proposed quota behavior records deferral, keeps the cursor due and delays the next check to avoid a hot loop. Re-evaluate misfire on readmission.
-- Pausing excludes future generation while existing jobs continue. Proposed resume and timing edits recompute from current database time without backfilling intentionally paused time. Serialize edits and generation on the schedule row.
+- Use Spring-compatible six-field cron (seconds through day of week), IANA zones defaulting to UTC, minimum interval 60 seconds. Validation requires one numeric second. Modern whole-minute zone offsets preserve this spacing across transitions. Reject expressions that cannot meet the bound.
+- The DST policy skips nonexistent local times and treats both offsets of a repeated local time as distinct instants subject to overlap and misfire rules. Compute from the last cursor in zone, persist the next absolute instant. Test spring gaps, autumn repeats, UTC, non-hour shifts, minimum spacing and restart between repeated instants against the selected Spring version.
+- Compare database time minus earliest due instant with a configurable misfire threshold. Default to 5 seconds, ten nominal poll intervals. Ordinary poll delay within threshold produces a normal occurrence. Beyond threshold, FIRE_ONCE represents the missed window through now by one recovery occurrence keyed by the first missed instant. Record the coalesced range and advance to the first future cron instant. Bound catch-up computation without generating a backlog of jobs.
+- SKIP takes precedence when any active child exists, including a waiting retry. Record the skipped instant or range even when coalesced. Protect both occurrence uniqueness and the one-active-child rule in PostgreSQL. Quota handling records deferral, keeps the cursor due and delays the next check to avoid a hot loop. Re-evaluate misfire on readmission.
+- Pausing excludes future generation while existing jobs continue. Resume and timing edits recompute from current database time without backfilling intentionally paused time. Serialize edits and generation on the schedule row.
 - HIGH, NORMAL and LOW express best-effort priority. Weighted rotation across nonempty lanes with oldest first within each lane and periodic service for LOW applies to direct polling and publication. Test sustained HIGH pressure. No global ordering or preemption.
 
 ## Execution ownership
@@ -355,7 +355,7 @@ Use Spring Security stateless JWTs, HS256 with a securely generated secret, expl
 
 ### Operation inventory
 
-The [implemented subset](API.md) covers 15 routes. Attempt, result, schedule, analytics and worker operations remain planned. Success bodies below are representative. Common errors apply to every relevant row. List means a scoped page. A job summary includes ID, type, priority, state and creation time. Details add scheduling, attempt and failure metadata.
+The [implemented subset](API.md) covers 27 routes. Analytics and worker operations remain planned. Success bodies below are representative. Common errors apply to every relevant row. List means a scoped page. A job summary includes ID, type, priority, state and creation time. Details add scheduling, attempt and failure metadata.
 
 | Method and path | Access | Input | Success | Specific errors |
 |---|---|---|---|---|
@@ -407,7 +407,7 @@ Proposed job request and initial response follow.
 {"id":"42","state":"QUEUED","type":"DEMO_TASK","priority":"NORMAL","createdAt":"2026-12-24T12:00:00Z"}
 ```
 
-Replace timing with `{"mode":"DELAYED","delaySeconds":60}` or `{"mode":"TIMESTAMP","at":"2026-12-25T10:00:00Z"}`. Reject mixed modes. A recurring template replaces timing with top-level fields as in `{"type":"DEMO_TASK","payload":{"durationMs":500},"cron":"0 */5 * * * *","zone":"Asia/Kolkata"}`. Proposed response includes `{"id":"7","state":"ENABLED","nextFireAt":"2026-12-24T12:05:00Z"}`.
+Replace timing with `{"mode":"DELAYED","delaySeconds":60}` or `{"mode":"TIMESTAMP","at":"2026-12-25T10:00:00Z"}`. Reject mixed modes. A recurring template replaces timing with top-level fields as in `{"type":"DEMO_TASK","payload":{"durationMs":500},"cron":"0 */5 * * * *","zone":"Asia/Kolkata"}`. The response includes `{"id":"7","state":"ENABLED","nextFireAt":"2026-12-24T12:05:00Z"}`.
 
 Canonicalization for POST /jobs validates typed fields, applies defaults, normalizes absolute instants and report amounts, and hashes deterministic JSON with sorted object keys and preserved array order using SHA-256. Include payload, timing, priority, type and execution policy. Keep relative delays relative. Exclude generated IDs and server times. Reject duplicate JSON keys. Same owner and key with identical hash returns the existing job even after termination. Different hash returns 409. Unkeyed submissions are independent.
 

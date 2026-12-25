@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1–4 complete. Verified overall completion is 35%.** Phases 5–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Phases 1–5 complete. Verified overall completion is 45%.** Phases 6–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Performance targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -65,11 +65,13 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 
 - **Objective** — Promote eligible work safely across schedulers.
 - **Dependencies** — Phase 4 execution. Retry promotion depends on implementing retry eligibility and timestamp calculation first.
-- **Scope** — Delays, timestamps, retry promotion, zoned cron, occurrence events, overlap control, fairness and schedule APIs.
+- **Scope** — Delays, timestamps, zoned cron, occurrence events, overlap control, fairness and schedule APIs.
 - **Deliverables** — Scheduler role, schedule management, history and calibrated misfire threshold.
 - **Required tests** — Two schedulers, termination, DST gaps and folds, downtime, poll jitter, overlap, quota races, pause and resume, starvation prevention.
 - **Acceptance** — No early promotion or duplicate occurrences. FIRE_ONCE and SKIP are auditable. Normal jitter stays distinct from misfires.
 - **Documentation updates** — Specify validated time semantics, threshold evidence and scheduler settings.
+
+**Verification checkpoint** — [Scheduling](SCHEDULING.md) documents V4, the role split, clock and policies. PostgreSQL tests exercise competing pollers, forced database session termination, rollback, restart, last-slot races, quota deferral, template snapshots, overlap and worker handoff. Calendar tests cover gaps and repeated offsets. A packaged V3-to-V4 upgrade preserved existing work. A separate packaged run exercised two schedulers, forced termination of one process and execution by a worker. Production-load failover, jitter and the P95 delay target remain unmeasured. Automatic retry processing remains deferred.
 
 ## Phase 6 — Kafka and Transactional Outbox (60%)
 

@@ -71,7 +71,7 @@ class SecurityConfig {
     @Bean
     SecurityFilterChain security(HttpSecurity http, Problems problems, Accounts accounts,
                                  RuntimeProperties runtime) throws Exception {
-        if (runtime.role() == RuntimeProperties.Role.WORKER) {
+        if (!runtime.servesApi()) {
             return http.authorizeHttpRequests(auth -> auth.requestMatchers("/actuator/health").permitAll()
                     .anyRequest().denyAll()).build();
         }

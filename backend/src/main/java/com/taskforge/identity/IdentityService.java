@@ -60,7 +60,7 @@ class IdentityService implements SmartInitializingSingleton {
 
     @Override
     public void afterSingletonsInstantiated() {
-        if (runtime.role() == RuntimeProperties.Role.WORKER || (adminEmail.isEmpty() && adminPassword.isEmpty())) return;
+        if (!runtime.servesApi() || (adminEmail.isEmpty() && adminPassword.isEmpty())) return;
         var credentials = new Credentials(adminEmail, adminPassword);
         if (!validator.validate(credentials).isEmpty()) {
             throw new IllegalStateException("Invalid bootstrap credentials");

@@ -43,24 +43,28 @@ class Job {
     String idempotencyKey;
     String requestHash;
     Long replayOfJobId;
+    Long scheduleId;
+    Instant occurrenceAt;
 
     record Summary(String id, String userId, Type type, Priority priority, State state, Instant createdAt,
-                   Instant scheduledAt, Instant queuedAt, Instant finishedAt, String replayOfJobId) {}
+                   Instant scheduledAt, Instant queuedAt, Instant finishedAt, String replayOfJobId, String scheduleId, Instant occurrenceAt) {}
 
     record Detail(String id, String userId, Type type, Priority priority, State state, Instant createdAt,
                   Instant scheduledAt, Instant queuedAt, Instant finishedAt, String replayOfJobId,
                   JsonNode payload, int maxAttempts, int attemptCount, int timeoutSeconds,
-                  Instant retryAt, Instant startedAt, String failureCode, String failureSummary) {}
+                  Instant retryAt, Instant startedAt, String failureCode, String failureSummary,
+                  String scheduleId, Instant occurrenceAt) {}
 
     Summary summary() {
         return new Summary(Long.toString(id), Long.toString(userId), type, priority, state, createdAt,
-                scheduledAt, queuedAt, finishedAt, replayOfJobId == null ? null : replayOfJobId.toString());
+                scheduledAt, queuedAt, finishedAt, replayOfJobId == null ? null : replayOfJobId.toString(),
+                scheduleId == null ? null : scheduleId.toString(), occurrenceAt);
     }
 
     Detail detail(JsonMapper mapper) {
         var s = summary();
         return new Detail(s.id(), s.userId(), type, priority, state, createdAt, scheduledAt, queuedAt,
                 finishedAt, s.replayOfJobId(), mapper.readTree(payload), maxAttempts, attemptCount,
-                timeoutSeconds, retryAt, startedAt, failureCode, failureSummary);
+                timeoutSeconds, retryAt, startedAt, failureCode, failureSummary, s.scheduleId(), occurrenceAt);
     }
 }
