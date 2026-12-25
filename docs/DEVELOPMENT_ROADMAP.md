@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1–6 complete. Verified overall completion is 60%.** Phase 7 awaits final verification. Phases 8–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Phases 1–7 complete. Verified overall completion is 75%.** Phases 8–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -95,7 +95,7 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 - **Acceptance** — Late workers cannot commit. Abandonment consumes an attempt once. Demonstrate durable recovery within the 45-second target under healthy infrastructure.
 - **Documentation updates** — Publish ownership protocol, timing boundaries and shutdown runbook.
 
-**Local implementation checkpoint** — [Worker recovery](WORKER_RECOVERY.md) includes retry promotion following abandonment, timing evidence and upgrade instructions. Java 21 clean verification passed 82 tests. Three workers and two scanners demonstrated durable recovery within 45 seconds after termination and pause. The 75% target remains pending independent final verification.
+**Verification checkpoint** — Java 21 clean verification passed 83 tests with PostgreSQL and Kafka Testcontainers. Three packaged workers and two scanners recorded durable recovery within 32.434 and 29.985 seconds after termination and 28.938 seconds after suspension. The [measurements](WORKER_RECOVERY.md#independent-recovery-measurements) separate recovery from retry eligibility, publication and replacement claims. A 34-second database outage also recovered. Remote main matched 5cfb687 and [hosted CI](https://github.com/manglam516/TaskForge/actions/runs/51810707692) passed.
 
 ## Phase 8 — Fault Tolerance, Analytics and Observability (85%)
 
