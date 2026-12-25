@@ -25,7 +25,7 @@ public abstract class PostgresTest {
         startRole("API");
     }
 
-    protected static void startRole(String role) {
+    protected static void startRole(String role, String... args) {
         application = new SpringApplicationBuilder(TaskForgeApplication.class)
                 .profiles("test")
                 .initializers(context -> context.getEnvironment().getPropertySources().addFirst(
@@ -41,7 +41,7 @@ public abstract class PostgresTest {
                                 "spring.datasource.url", postgres.getJdbcUrl(),
                                 "spring.datasource.username", postgres.getUsername(),
                                 "spring.datasource.password", postgres.getPassword()))))
-                .run();
+                .run(args);
     }
 
     @AfterAll

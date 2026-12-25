@@ -162,6 +162,7 @@ class SchedulingTest extends PostgresTest {
         try {
             scheduler.poll();
             assertThat(api.get(user, id)).isEqualTo(original);
+            assertThat(count("outbox_events")).isZero();
             assertThat(count("jobs")).isZero();
             assertThat(count("schedule_events")).isZero();
             capacity(0);
@@ -187,7 +188,7 @@ class SchedulingTest extends PostgresTest {
     }
 
     @Test
-    void schedulerAndWorkerRolesHandOffThroughPostgres() throws Exception {
+    void schedulerPublisherAndWorkerHandOffThroughKafka() throws Exception {
         schedule(100);
         stop();
         try {
@@ -196,11 +197,24 @@ class SchedulingTest extends PostgresTest {
             awaitState("QUEUED");
             assertThat(count("job_attempts")).isZero();
             stop();
-            startRole("WORKER");
-            connect();
-            awaitState("COMPLETED");
-            assertThat(count("job_results")).isOne();
-            capacity(0);
+            try (var kafka = new org.testcontainers.kafka.KafkaContainer("apache/kafka:4.3.2")
+                    .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")) {
+                kafka.start();
+                String config = "--taskforge.dispatch.brokers=" + kafka.getBootstrapServers();
+                startRole("PUBLISHER", config);
+                connect();
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                while (count("outbox_events WHERE status='PUBLISHED'") == 0 && System.nanoTime() < end) Thread.sleep(50);
+                assertThat(count("outbox_events WHERE status='PUBLISHED'")).isOne();
+                assertThat(count("job_attempts")).isZero();
+                stop();
+                startRole("WORKER", config);
+                connect();
+                awaitState("COMPLETED");
+                assertThat(count("job_results")).isOne();
+                capacity(0);
+                stop();
+            }
         } finally {
             stop();
             start();
@@ -289,6 +303,7 @@ class SchedulingTest extends PostgresTest {
         assertThat(jobs.detail(absolute, owner).state()).isEqualTo(Job.State.SCHEDULED);
         single.poll();
         assertThat(count("jobs WHERE queued_at>=scheduled_at")).isEqualTo(2);
+        assertThat(count("outbox_events")).isEqualTo(2);
         capacity(2);
         jobs.cancel(delayed, owner);
         jobs.cancel(absolute, owner);
@@ -299,6 +314,7 @@ class SchedulingTest extends PostgresTest {
         assertThat(count("jobs WHERE schedule_id IS NOT NULL")).isOne();
         single.poll();
         assertThat(count("jobs WHERE schedule_id IS NOT NULL")).isEqualTo(2);
+        assertThat(count("outbox_events")).isEqualTo(4);
         capacity(2);
     }
 

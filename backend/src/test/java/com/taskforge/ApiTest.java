@@ -248,6 +248,8 @@ class ApiTest extends PostgresTest {
             assertThat(replay.get("userId").asString()).isEqualTo(aliceId);
             assertThat(replay.get("replayOfJobId").asString()).isEqualTo(Long.toString(id));
             assertThat(replay.get("state").asString()).isEqualTo("QUEUED");
+            assertThat(db.queryForObject("SELECT count(*) FROM outbox_events WHERE job_id=?", Integer.class,
+                    Long.parseLong(replay.get("id").asString()))).isOne();
         }
         assertThat(get("/jobs/" + id, alice).expect(200).get("state").asString()).isEqualTo("FAILED");
         action("/jobs/" + id + "/replay", alice).expect(429);
@@ -313,6 +315,22 @@ class ApiTest extends PostgresTest {
         db.update("UPDATE jobs SET state='RETRY_PENDING', retry_at=now() WHERE id=?", id);
         action("/jobs/" + id + "/cancel", alice).expect(200);
         assertCapacity(0);
+    }
+
+    @Test
+    void outboxFailureRollsBackAcceptanceAndKey() throws Exception {
+        db.execute("ALTER TABLE outbox_events ADD CONSTRAINT fail_outbox CHECK (false) NOT VALID");
+        try {
+            submit(alice, "intent").expect(503);
+            assertThat(db.queryForObject("SELECT count(*) FROM jobs", Integer.class)).isZero();
+            assertCapacity(0);
+        } finally {
+            db.execute("ALTER TABLE outbox_events DROP CONSTRAINT fail_outbox");
+        }
+        submit(alice, "intent").expect(202);
+        submit(alice, "intent").expect(200);
+        assertThat(db.queryForObject("SELECT count(*) FROM outbox_events", Integer.class)).isOne();
+        assertCapacity(1);
     }
 
     @Test

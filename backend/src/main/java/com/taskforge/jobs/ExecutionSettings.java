@@ -8,6 +8,6 @@ import org.springframework.validation.annotation.Validated;
 
 @Validated
 @ConfigurationProperties("taskforge.execution")
-record ExecutionSettings(@Min(1) @Max(64) @DefaultValue("4") int threads,
+public record ExecutionSettings(@Min(1) @Max(64) @DefaultValue("4") int threads,
                          @Min(1) @Max(60000) @DefaultValue("250") int pollMillis,
                          @Min(0) @Max(300) @DefaultValue("30") int drainSeconds) {}

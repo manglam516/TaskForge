@@ -1,7 +1,5 @@
 package com.taskforge.jobs;
 
-import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -32,36 +30,39 @@ class ExecutionStore {
         this.jobs = jobs;
     }
 
-    @Transactional
-    public Optional<Claim> claim(Job.Priority preferred) {
-        var lanes = new LinkedHashSet<>(List.of(preferred, Job.Priority.HIGH, Job.Priority.NORMAL, Job.Priority.LOW));
-        for (var lane : lanes) {
-            var id = sql.sql("""
-                    SELECT id FROM jobs WHERE state='QUEUED' AND priority=? AND attempt_count < max_attempts
-                    ORDER BY queued_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
-                    """).param(lane.name()).query(Long.class).optional();
-            if (id.isEmpty()) continue;
-            return Optional.of(sql.sql("""
-                    WITH claimed AS (
-                        UPDATE jobs SET state='RUNNING', started_at=clock_timestamp(),
-                            attempt_count=attempt_count+1, ownership_version=ownership_version+1
-                        WHERE id=? AND state='QUEUED' RETURNING *
-                    ), attempt AS (
-                        INSERT INTO job_attempts(job_id,attempt_number,worker_id,ownership_version,
-                                                 started_at,deadline_at,outcome)
-                        SELECT id,attempt_count,?,ownership_version,started_at,
-                               started_at+timeout_seconds*interval '1 second','RUNNING' FROM claimed
-                        RETURNING deadline_at
-                    )
-                    SELECT id,user_id,ownership_version,attempt_count,type,payload,timeout_seconds,max_attempts,
-                           ceil(extract(epoch FROM deadline_at-clock_timestamp())*1000)
-                    FROM claimed CROSS JOIN attempt
-                    """).params(id.get(), worker).query((r, i) -> new Claim(r.getLong(1), r.getLong(2),
-                    r.getLong(3), r.getInt(4), Job.Type.valueOf(r.getString(5)), r.getString(6),
-                    r.getInt(7), r.getInt(8), System.nanoTime() + r.getLong(9) * 1_000_000)).single());
-        }
-        return Optional.empty();
+    static class InvalidDispatch extends RuntimeException {}
+
+    @Transactional(timeout = 5)
+    public Optional<Claim> claim(long id, long version) {
+        // Never treat lock contention as proof that a Kafka record is obsolete.
+        var current = sql.sql("""
+                SELECT dispatch_version,state,attempt_count < max_attempts FROM jobs WHERE id=? FOR UPDATE
+                """).param(id).query((r, i) -> new Generation(r.getLong(1), r.getString(2), r.getBoolean(3)))
+                .optional().orElseThrow(InvalidDispatch::new);
+        if (version > current.version()) throw new InvalidDispatch();
+        if (version < current.version() || !"QUEUED".equals(current.state())) return Optional.empty();
+        if (!current.eligible()) throw new InvalidDispatch();
+        return Optional.of(sql.sql("""
+                WITH claimed AS (
+                    UPDATE jobs SET state='RUNNING', started_at=clock_timestamp(),
+                        attempt_count=attempt_count+1, ownership_version=ownership_version+1
+                    WHERE id=? AND dispatch_version=? AND state='QUEUED' RETURNING *
+                ), attempt AS (
+                    INSERT INTO job_attempts(job_id,attempt_number,worker_id,ownership_version,
+                                             started_at,deadline_at,outcome)
+                    SELECT id,attempt_count,?,ownership_version,started_at,
+                           started_at+timeout_seconds*interval '1 second','RUNNING' FROM claimed
+                    RETURNING deadline_at
+                )
+                SELECT id,user_id,ownership_version,attempt_count,type,payload,timeout_seconds,max_attempts,
+                       ceil(extract(epoch FROM deadline_at-clock_timestamp())*1000)
+                FROM claimed CROSS JOIN attempt
+                """).params(id, version, worker).query((r, i) -> new Claim(r.getLong(1), r.getLong(2),
+                r.getLong(3), r.getInt(4), Job.Type.valueOf(r.getString(5)), r.getString(6),
+                r.getInt(7), r.getInt(8), System.nanoTime() + r.getLong(9) * 1_000_000)).single());
     }
+
+    private record Generation(long version, String state, boolean eligible) {}
 
     @Transactional
     public boolean finish(Claim c, String result, Failure failure) {

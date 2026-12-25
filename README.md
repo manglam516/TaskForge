@@ -4,13 +4,13 @@
 
 TaskForge is a planned distributed job scheduler and task execution engine. Its central engineering problem is the gap between accepting work and finishing it. An API can lose a response after committing a job, a broker can deliver a message twice, and a worker can resume after another worker has taken over. TaskForge will make each decision recoverable from durable state.
 
-**Verified overall completion is 45%. Phases 1–5 are complete.**
+**Verified overall completion is 45%. Phases 1–5 are complete.** Phase 6 is implemented locally pending final verification.
 
 ## Run the development foundation
 
-Spring MVC and Spring Security provide registration, login, private job management and administrator operations. Compose runs PostgreSQL. By default four threads claim QUEUED jobs, including any backlog from Phase 3. Set TASKFORGE_ROLE=API before startup to leave the queue untouched. The [scheduler](docs/SCHEDULING.md) promotes delayed and timestamp jobs and generates recurring jobs from zoned cron schedules. Starting ALL_IN_ONE also processes overdue work.
+Spring MVC and Spring Security provide registration, login, private job management and administrator operations. Compose runs PostgreSQL and a persistent Kafka KRaft broker. The [transactional outbox](docs/MESSAGING.md) dispatches queued jobs to workers with four execution slots by default. Set TASKFORGE_ROLE=API before startup to leave the queue untouched. The [scheduler](docs/SCHEDULING.md) promotes delayed and timestamp jobs and generates recurring jobs from zoned cron schedules. Starting ALL_IN_ONE also processes overdue work. Use fresh broker storage for Kafka 4.3.2. Before upgrading, stop all previous JVMs and follow the [V5 cutover](docs/MESSAGING.md#topology-and-startup).
 
-To try execution, submit the [sample report](docs/API.md#sign-in-and-submit) without its timing field. Follow the returned ID with GET /api/v1/jobs/{id}/attempts and /api/v1/jobs/{id}/result. The total is 19.25. Notifications only create database receipts. Failures and timeouts end the job in FAILED for now. A process crash or persistence outage can strand RUNNING work and its quota reservations. There is no automatic recovery or retry processing.
+To try execution, submit the [sample report](docs/API.md#sign-in-and-submit) without its timing field. Follow the returned ID with GET /api/v1/jobs/{id}/attempts and /api/v1/jobs/{id}/result. The total is 19.25. Notifications only create database receipts. Failures and timeouts end the job in FAILED for now. A process crash or persistence outage can strand RUNNING work and its quota reservations. The publisher retries dispatch. Automatic recovery of RUNNING jobs and execution retries remain future work.
 
 See the [API guide](docs/API.md) for the 27 implemented operations and [database guide](docs/DATABASE.md) for migrations and transaction boundaries.
 
@@ -50,7 +50,7 @@ cd backend
 ./mvnw --batch-mode --no-transfer-progress clean verify
 ```
 
-The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build on pushes and pull requests. JUnit uses Testcontainers to start disposable PostgreSQL on a random port. Docker must be available. No local Compose database or credentials are required for tests. The executable JAR is written to `backend/target/`.
+The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build on pushes and pull requests. JUnit uses Testcontainers to start disposable PostgreSQL and Kafka on random ports. Docker must be available. No local Compose database or credentials are required for tests. The executable JAR is written to `backend/target/`.
 
 ### Configuration and troubleshooting
 
@@ -61,12 +61,16 @@ The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build
 | DB_HOST, POSTGRES_PORT | 127.0.0.1 and 5432 on the host. The container listens internally on 5432 |
 | SERVER_PORT | 8080 on loopback in the dev profile |
 | SPRING_PROFILES_ACTIVE | dev for host development. Integration tests activate test |
-| TASKFORGE_ROLE | ALL_IN_ONE runs all three roles by default. API serves requests. SCHEDULER polls deadlines. WORKER executes queued jobs. The latter two expose only health |
+| TASKFORGE_ROLE | ALL_IN_ONE runs all roles by default. API serves requests. SCHEDULER polls deadlines. PUBLISHER delivers outbox events. WORKER consumes Kafka. Only API and ALL_IN_ONE serve business APIs |
+| KAFKA_PORT, TASKFORGE_DISPATCH_BROKERS | Loopback host port 9092 and 127.0.0.1:9092. Change both together |
+| TASKFORGE_DISPATCH_GROUP | Shared taskforge-workers consumer group |
+| TASKFORGE_DISPATCH_POLLMILLIS, TASKFORGE_DISPATCH_BATCHSIZE | 250 ms fixed delay and 100 rows per activity |
+| TASKFORGE_DISPATCH_CLAIMSECONDS, TASKFORGE_DISPATCH_GRACESECONDS | 30 seconds for publication ownership and 60 seconds before checking queued work |
 | TASKFORGE_SCHEDULER_POLLMILLIS | Delay between passes in ms, 1–60000, default 500 |
 | TASKFORGE_SCHEDULER_BATCHSIZE | Rows per source per pass, 1–1000, default 100 |
 | TASKFORGE_SCHEDULER_MISFIREMILLIS | Lateness threshold in ms, 1–59999, default 5000 |
 | TASKFORGE_EXECUTION_THREADS | 1–64 execution slots per JVM, default 4 |
-| TASKFORGE_EXECUTION_POLLMILLIS | Idle poll wait from 1 to 60000 ms, default 250 |
+| TASKFORGE_EXECUTION_POLLMILLIS | Kafka consumer poll timeout from 1 to 60000 ms, default 250 |
 | TASKFORGE_EXECUTION_DRAINSECONDS | Graceful drain from 0 to 300 seconds, default 30 |
 | TASKFORGE_JWT_SECRET | Required Base64 signing key with at least 32 random bytes |
 | TASKFORGE_ADMIN_EMAIL, TASKFORGE_ADMIN_PASSWORD | Optional first administrator bootstrap pair for API and ALL_IN_ONE |
@@ -75,11 +79,11 @@ The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build
 - **Port conflict** — Change the host port in `.env`, reload variables, rerun Compose and restart the JVM. Adjust the health URL accordingly.
 - **Authentication failure** — Check exported values and the original volume credentials. Changing environment variables cannot reset an initialized database password. Preserve the volume and restore matching credentials.
 - **Docker unavailable** — Start the engine, verify the active context with `docker info` and check image registry access. Testcontainers requires permission to create containers.
-- **Schema validation failure** — Confirm the correct database and all four Flyway migrations. Preserve existing history and keep Hibernate in validate mode.
+- **Schema validation failure** — Confirm the correct database and all five Flyway migrations. Preserve existing history and keep Hibernate in validate mode.
 
 See [ADR 013](docs/ARCHITECTURE_DECISIONS.md#adr-013--phase-2-version-baseline) for pinned versions and trade-offs.
 
-## Planned capabilities beyond Phase 5
+## Planned capabilities beyond Phase 6
 
 - Expose the existing APIs through a React dashboard.
 - Scale workers independently, reclaim expired leases and fence stale writes. Support manual replay with a separate history.
@@ -99,7 +103,7 @@ flowchart LR
     Workers -->|Claims, leases and results| DB
 ```
 
-The diagram shows the planned distributed deployment. One Java codebase will serve configurable runtime roles. PostgreSQL owns the execution history and pending work. Workers currently claim jobs directly from PostgreSQL. Phase 6 adds Kafka and the outbox shown above. Delivery can repeat. Supported handlers will commit at most one database effect per logical job.
+The diagram includes future recovery, leases and frontend components. The current backend publishes one versioned job reference per queue generation through the PostgreSQL outbox. Workers use Kafka for discovery and lock the matching PostgreSQL job to claim it. Delivery can repeat. See [messaging operations](docs/MESSAGING.md#operations-and-trade-offs) for diagnostics and limitations.
 
 | Area | Planned tools |
 |---|---|

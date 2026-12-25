@@ -1,6 +1,6 @@
-# Scheduling in Phase 5
+# Scheduling and dispatch
 
-PostgreSQL stores every deadline and supplies every scheduling timestamp. ALL_IN_ONE starts both loops. API serves management requests, SCHEDULER promotes and generates work, and WORKER runs the existing 4:2:1 priority rotation. The last two roles expose only health. All roles share the same database and require the configured application secrets.
+PostgreSQL stores every deadline and supplies every scheduling timestamp. ALL_IN_ONE starts all roles. API serves management requests, SCHEDULER promotes and generates work, PUBLISHER rotates priorities 4:2:1 and WORKER consumes dispatches. The latter three roles expose only health. All roles share the same database and require the configured application secrets.
 
 ## Poll and transaction boundaries
 
@@ -11,7 +11,10 @@ flowchart LR
     Submit -->|reserve once| S[SCHEDULED]
     S -->|due, retain slot| Q[QUEUED]
     Cron[Enabled schedule] -->|due, no active child, reserve| Q
-    Q --> W[Phase 4 worker]
+    Q -->|Same transaction| O[Outbox]
+    O --> P[Publisher]
+    P --> K[Kafka]
+    K --> W[Worker]
     W -->|terminal, release| History
     S -->|cancel, release| History
     Q -->|cancel, release| History
@@ -39,7 +42,7 @@ sequenceDiagram
     S->>P: Commit
 ~~~
 
-The schedule lock orders generation against edits and competing pollers. The active-child read sees committed work after acquiring the lock. A child finishing just after that read still counts for this decision. Each advance writes next_fire_at and next_check_at together. The child stores the earliest due instant as occurrence_at. [Database constraints](DATABASE.md) protect both occurrence identity and active-child uniqueness. A failed transaction rolls back all of these writes. If the process exits before commit a peer can reclaim the row when PostgreSQL releases its locks. After commit the cursor and queued job survive independently of the process.
+The schedule lock orders generation against edits and competing pollers. The active-child read sees committed work after acquiring the lock. A child finishing just after that read still counts for this decision. Each advance writes next_fire_at and next_check_at together. Every queue entry creates an [outbox event](MESSAGING.md) in the same database transaction. Failure to insert it also rolls back promotion or the entire recurring decision. Broker outages delay execution while scheduling continues. A waiting QUEUED child still prevents overlap. The child stores the earliest due instant as occurrence_at. [Database constraints](DATABASE.md) protect both occurrence identity and active-child uniqueness. A failed transaction rolls back all of these writes. If the process exits before commit a peer can reclaim the row when PostgreSQL releases its locks. After commit the cursor and queued job survive independently of the process.
 
 ## Calendar and lateness
 

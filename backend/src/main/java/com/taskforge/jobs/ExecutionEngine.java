@@ -1,65 +1,64 @@
 package com.taskforge.jobs;
 
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 
-import com.taskforge.config.RuntimeProperties;
+import com.taskforge.dispatch.DispatchTarget;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import static com.taskforge.jobs.ExecutionStore.Failure.*;
-import static com.taskforge.jobs.Job.Priority.*;
 
 @Component
-class ExecutionEngine {
-    private static final Job.Priority[] ROTATION = {HIGH, HIGH, NORMAL, HIGH, HIGH, NORMAL, LOW};
-    private final CountDownLatch draining = new CountDownLatch(1);
-    private final AtomicInteger cursor = new AtomicInteger();
+class ExecutionEngine implements DispatchTarget {
+    private final Semaphore slots;
     private final ExecutionSettings settings;
-    private final RuntimeProperties runtime;
     private final ExecutionStore store;
     private final Handlers handlers;
     private final ExecutorService workers;
     private final ScheduledThreadPoolExecutor alarms;
 
-    ExecutionEngine(ExecutionSettings settings, RuntimeProperties runtime, ExecutionStore store, Handlers handlers) {
+    ExecutionEngine(ExecutionSettings settings, ExecutionStore store, Handlers handlers) {
         this.settings = settings;
-        this.runtime = runtime;
+        slots = new Semaphore(settings.threads());
         this.store = store;
         this.handlers = handlers;
         workers = new ThreadPoolExecutor(settings.threads(), settings.threads(), 0, TimeUnit.SECONDS,
-                new SynchronousQueue<>(), Thread.ofPlatform().daemon().name("execution-", 0).factory());
+                new ArrayBlockingQueue<>(settings.threads()), Thread.ofPlatform().daemon().name("execution-", 0).factory());
         alarms = new ScheduledThreadPoolExecutor(settings.threads(),
                 Thread.ofPlatform().daemon().name("deadline-", 0).factory());
         alarms.setRemoveOnCancelPolicy(true);
     }
 
-    @EventListener(ApplicationReadyEvent.class)
-    void start() {
-        if (runtime.role() != RuntimeProperties.Role.WORKER && runtime.role() != RuntimeProperties.Role.ALL_IN_ONE) return;
-        for (int i = 0; i < settings.threads(); i++) workers.execute(this::poll);
+    @Override
+    public boolean available() {
+        return !workers.isShutdown() && slots.availablePermits() > 0;
     }
 
-    private void poll() {
-        while (!workers.isShutdown()) {
-            try {
-                var lane = ROTATION[cursor.getAndUpdate(i -> (i + 1) % ROTATION.length)];
-                var claim = store.claim(lane);
-                if (claim.isPresent()) {
+    // Serialize shutdown with claim and handoff. Released slots may precede thread reuse.
+    @Override
+    public synchronized Outcome dispatch(long jobId, long version) {
+        if (workers.isShutdown() || !slots.tryAcquire()) return Outcome.BUSY;
+        boolean submitted = false;
+        try {
+            var claim = store.claim(jobId, version);
+            if (claim.isEmpty()) return Outcome.RESOLVED;
+            workers.execute(() -> {
+                try {
                     execute(claim.get());
-                    continue;
+                } catch (RuntimeException failure) {
+                    LoggerFactory.getLogger(getClass()).error("Execution transaction failed ({})",
+                            failure.getClass().getSimpleName());
+                } finally {
+                    slots.release();
                 }
-            } catch (RuntimeException e) {
-                LoggerFactory.getLogger(getClass()).error("Execution transaction failed ({})", e.getClass().getSimpleName());
-            }
-            try {
-                draining.await(settings.pollMillis(), TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                if (workers.isShutdown()) return;
-            }
+            });
+            submitted = true;
+            return Outcome.RESOLVED;
+        } catch (ExecutionStore.InvalidDispatch e) {
+            return Outcome.INVALID;
+        } finally {
+            if (!submitted) slots.release();
         }
     }
 
@@ -98,9 +97,8 @@ class ExecutionEngine {
     }
 
     @PreDestroy
-    void stop() throws InterruptedException {
+    synchronized void stop() throws InterruptedException {
         workers.shutdown();
-        draining.countDown();
         try {
             if (!workers.awaitTermination(settings.drainSeconds(), TimeUnit.SECONDS)) {
                 workers.shutdownNow();

@@ -1,4 +1,4 @@
-# PostgreSQL schema — Phase 5
+# PostgreSQL schema — Phase 6
 
 [API guide](API.md) · [Target schema](ENGINEERING_BLUEPRINT.md#logical-data-model) · [Architecture decisions](ARCHITECTURE_DECISIONS.md)
 
@@ -12,6 +12,7 @@ erDiagram
     schedules ||--o{ schedule_events : records
     users o|--o| job_capacity : reserves
     jobs o|--o{ jobs : replay_source
+    jobs ||--o{ outbox_events : dispatches
     jobs ||--o{ job_attempts : records
     jobs ||--o| job_results : commits
     job_attempts ||--o| job_results : produces
@@ -33,9 +34,27 @@ erDiagram
         timestamptz queued_at
         varchar idempotency_key
         varchar request_hash
+        bigint dispatch_version
+        integer published_partition
+        bigint published_offset
+        timestamptz published_at
+        timestamptz next_reconcile_at
+        integer repair_count
         bigint replay_of_job_id FK
         bigint schedule_id FK
         timestamptz occurrence_at
+    }
+    outbox_events {
+        uuid id PK
+        bigint job_id FK
+        bigint dispatch_version
+        integer schema_version
+        varchar priority
+        varchar status
+        uuid claim_token
+        timestamptz claim_until
+        timestamptz next_attempt_at
+        timestamptz published_at
     }
     schedules {
         bigint id PK
@@ -65,7 +84,7 @@ The diagram highlights keys and operational fields. Identity BIGINT keys identif
 - **jobs** constrains types, priorities, lifecycle values, attempt counts, timeouts, nonnegative versions, paired keys and hashes, required timing fields and terminal finish times. Unique owner/key pairs permit multiple unkeyed jobs. A composite self-reference enforces same-owner replay. The service checks FAILED eligibility.
 - **job_capacity** uses unique user IDs with NULLS NOT DISTINCT so only one global row can exist. Every active job occupies one owner slot and one global slot. Negative counts are forbidden. Missing counters fail the transaction. Configurable limits default to 1,000 per owner and 20,000 overall.
 
-History indexes follow owner or system creation order with ID as the tie-breaker. Partial indexes narrow scans to failed jobs, due schedules, queued work and retry eligibility. Worker leases and outbox storage belong to later migrations.
+History indexes follow owner or system creation order with ID as the tie-breaker. Partial indexes narrow scans to failed jobs, due schedules, queued work and retry eligibility. Worker leases remain future work.
 
 ## Acceptance and cancellation
 
@@ -82,7 +101,8 @@ flowchart TD
     Key -->|Absent| Room{Both counters below limits}
     Room -->|No| Full[429 without reservation]
     Room -->|Yes| Insert[Increment counters and insert job]
-    Insert --> Commit[Commit before 202]
+    Insert --> Intent[Insert intent if QUEUED]
+    Intent --> Commit[Commit before 202]
     Cancel[Cancel by scoped ID] --> Row[Lock job and recheck state]
     Row -->|Ineligible| Refuse[409 unchanged]
     Row -->|Eligible| Release[Lock global then owner counter]
@@ -91,7 +111,7 @@ flowchart TD
 
 Canonicalization applies defaults before hashing the typed submission with SHA-256. It sorts object keys recursively, preserves array order, normalizes equivalent decimal amounts without floating-point rounding, treats zero simulated failures as the default, and normalizes offset timestamps to instants. Relative delays remain seconds. The key, generated IDs, owner and database clock are excluded. Retain key and fingerprint with the job.
 
-Under READ COMMITTED, a separate lookup after acquiring the locks observes committed concurrent submissions. Even requests using different keys serialize at the global limit. This trades throughput for a simple invariant. Job insertion, capacity changes and any supplied key share one commit. Database errors roll all three back. There is no broker or dispatch intent in this phase.
+Under READ COMMITTED, a separate lookup after acquiring the locks observes committed concurrent submissions. Even requests using different keys serialize at the global limit. This trades throughput for a simple invariant. Job insertion, capacity changes and any supplied key share one commit. Database errors roll all three back. V5 writes intent for queued jobs within the same transaction. Kafka I/O occurs separately.
 
 Cancellation locks the accessible job before the counters, checks the state again in the update and decrements only after a successful transition. A second cancellation cannot release another slot. Replay locks the source before the global and owner counters so its foreign key check never needs to acquire a new source lock after those counters. The new job consumes its own capacity. A keyed repeat uses a nonlocking read under the counter locks, avoiding a cycle with cancellation. A repeat concurrent with cancellation can observe either committed state for the same ID. Disabling an account never releases slots. The following read-only diagnostic should return no rows.
 
@@ -108,11 +128,11 @@ HAVING c.active_count <> count(a.user_id);
 
 ## Execution transactions
 
-1. An available worker thread locks one eligible QUEUED row with FOR UPDATE SKIP LOCKED, ordered by queued_at and id within priority. A conditional update increments attempt_count and ownership_version and timestamps RUNNING. The same transaction inserts the numbered job_attempts row with process UUID, version, start and fixed database deadline. Uniqueness covers job and attempt number, with a partial unique index for one open attempt. No quota changes occur.
+1. After reserving a slot, the consumer locks the referenced job with FOR UPDATE and verifies state and dispatch version. A lock timeout leaves the record unresolved. A conditional update increments attempt_count and ownership_version and timestamps RUNNING. The same transaction inserts the numbered job_attempts row with process UUID, version, start and fixed database deadline. Uniqueness covers job and attempt number, with a partial unique index for one open attempt. No quota changes occur.
 2. After commit the handler computes in memory without a connection. An exception produces a fixed failure classification. Raw exception text and submitted content stay out of failure summaries.
 3. Settlement locks the job and its matching attempt, checks RUNNING, owner, current attempt, worker and version, then locks global and owner counters in that order. On success it stages job_results. Its primary key permits one effect per job and the composite foreign key ties the producing attempt to that job. Both counter decrements are tentative. The final statement samples clock_timestamp() once to close the attempt and job and advance the ownership version. A normal outcome requires time strictly before the deadline. A timeout requires time at or after it. A missed guard rolls back all tentative changes. An expired completion then tries timeout in a fresh transaction.
 
-Cancellation and claim contend on the same row. A cancellation winner leaves no attempt. A claim winner retains both reservations and prevents cancellation. A stale finisher cannot release capacity again. The diagnostic above includes stranded RUNNING jobs, so also inspect unfinished attempts after an outage. No scanner repairs them in Phase 5.
+Cancellation and claim contend on the same row. A cancellation winner leaves no attempt. A claim winner retains both reservations and prevents cancellation. A stale finisher cannot release capacity again. The diagnostic above includes stranded RUNNING jobs, so also inspect unfinished attempts after an outage. Dispatch reconciliation covers only QUEUED jobs.
 
 ## Scheduling transactions
 
@@ -121,3 +141,15 @@ Cancellation and claim contend on the same row. A cancellation winner leaves no 
 Enabled schedules are indexed by next_check_at and ID. The check may move later than next_fire_at under quota pressure. Schedule lists use owner history order and jobs and events use schedule history order. Event ranges cannot end before their occurrence.
 
 One-time promotion uses the existing due index and no counter updates. Recurrence locks one schedule before the global and owner counters. Child insertion, capacity, events and cursor commit together. Enabled slots use a fresh count after locking the owner counter on creation or resume. Pause and edits serialize on the schedule. See [transaction diagrams](SCHEDULING.md).
+
+## Dispatch transactions
+
+[V5](../backend/src/main/resources/db/migration/V5__dispatch.sql) installs the prepare_queue and enqueue_job triggers and backfills existing QUEUED jobs in the migration transaction. See [cutover instructions](MESSAGING.md#topology-and-startup). A job's dispatch_version advances on queue entry or proven repair. Ownership_version advances on claim. Neither publication nor repair changes active capacity.
+
+The outbox stores an immutable dispatch snapshot in typed columns. Its UUID identifies a logical intent across retries. The foreign key retains the job relationship. A unique job_id and dispatch_version pair prevents duplicate intent for a generation. Only CLAIMED rows have an owner, token and expiry. Only PUBLISHED rows have a publication timestamp. Partial indexes support priority scans, expired claims and seven-day cleanup.
+
+1. Claim one eligible PENDING row with FOR UPDATE SKIP LOCKED, write a new token and deadline, then commit. Send to Kafka outside the transaction.
+2. On broker confirmation lock the job, then the intent. Validate the unexpired token, mark PUBLISHED and write the current generation's partition, offset and receipt time together. A worker may have already claimed the job. On send failure lock only the intent and guard the reschedule with the same token and time checks.
+3. Scan queued jobs by next_reconcile_at and ID with a grace interval. An autocommit FOR UPDATE SKIP LOCKED query excludes busy jobs from the batch. Collect offsets outside transactions. Lock and recheck each candidate separately. The repair update advances dispatch_version, clears old evidence and creates a replacement intent through the same triggers. A missing outbox row alone cannot invalidate a published job.
+
+No Kafka call holds a database transaction. The [diagnostic queries](MESSAGING.md#operations-and-trade-offs) distinguish an outage, unresolved intent and abandoned execution.

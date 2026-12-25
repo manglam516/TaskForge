@@ -4,21 +4,21 @@
 
 This document specifies intended behavior. Examples, wire field names, additional tie-breakers and details explicitly marked proposed are design proposals. Performance and reliability criteria await measurement.
 
-## Phase 5 implementation boundary
+## Phase 6 implementation boundary
 
-The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL service in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. API serves requests, WORKER executes jobs with health-only HTTP access and SCHEDULER polls deadlines with health-only HTTP access. ALL_IN_ONE enables all three.
+The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL and Kafka services in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. API serves requests, WORKER executes jobs with health-only HTTP access and SCHEDULER polls deadlines with health-only HTTP access. PUBLISHER sends outbox events and reconciles queued work with health-only HTTP access. ALL_IN_ONE enables all four roles.
 
-Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. V3 adds attempts and results. V4 persists schedules, child identities and events. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
+Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. V3 adds attempts and results. V4 persists schedules, child identities and events. V5 adds outbox triggers, publication evidence and repair scheduling. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
 
 The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The rest of the blueprint after the execution walkthrough describes the full target system.
 
 ### Current execution walkthrough
 
-Each execution thread polls only when free. One process-wide cursor rotates HIGH, HIGH, NORMAL, HIGH, HIGH, NORMAL, LOW. Empty or locked lanes fall back to the remaining lanes in descending priority. Each lane uses queue time then ID. The 4:2:1 weighting provides periodic opportunities under sustained load. Independent processes, contention and differing durations preclude global ordering. Pollers wait 250 ms by default after an empty poll or transaction error.
+Each publisher rotates HIGH, HIGH, NORMAL, HIGH, HIGH, NORMAL, LOW. Empty or locked lanes fall back to the remaining lanes in descending priority. Each lane uses next eligible publication time then job ID. The 4:2:1 weighting provides periodic opportunities under sustained load. Independent processes, contention and differing durations preclude global ordering. Publishers wait 250 ms by default after each pass. The [Kafka consumer](MESSAGING.md) reserves a slot before a targeted claim and synchronously commits resolved offsets in order.
 
 ```mermaid
 sequenceDiagram
-    participant T as Execution thread
+    participant T as Consumer and executor
     participant P as PostgreSQL
     participant A as Deadline timer
     T->>P: Lock one QUEUED job and commit RUNNING plus attempt
@@ -39,9 +39,9 @@ sequenceDiagram
     T->>T: Poll again only after handler exits
 ```
 
-The fixed pool uses direct handoff. Each thread runs one polling loop and executes its own cancellable task inline. A separate timer pool can settle timeout while computation unwinds. Database time decides the outcome. Only one [guarded transaction](DATABASE.md#execution-transactions) can close the active attempt. This releases admission quota even if a local thread remains busy. Shutdown stops intake, allows 30 seconds by default for drain, requests interruption and waits up to one additional second. Java cannot force a handler to exit safely.
+The fixed pool has a bounded queue within reserved concurrency. Each permit spans claim, handoff and actual handler exit. A separate timer pool can settle timeout while computation unwinds. Database time decides the outcome. Only one [guarded transaction](DATABASE.md#execution-transactions) can close the active attempt. This releases admission quota even if a local thread remains busy. Shutdown stops intake, allows 30 seconds by default for drain, requests interruption and waits up to one additional second. Java cannot force a handler to exit safely.
 
-The type registry binds validated JSON to four bounded functions. CSV validation and summarization each scan a line at a time. Only the result row carries an effect. See [handler contracts](API.md#execution-history-and-results). Phase 4 treats failures and timeouts as terminal. Due jobs now enter the same queue through the [scheduling engine](SCHEDULING.md). Automatic retries, distributed leases, heartbeat recovery and Kafka remain future work. A crash after claim can leave a job RUNNING indefinitely.
+The type registry binds validated JSON to four bounded functions. CSV validation and summarization each scan a line at a time. Only the result row carries an effect. See [handler contracts](API.md#execution-history-and-results). Phase 4 treats failures and timeouts as terminal. Due jobs now enter the same queue through the [scheduling engine](SCHEDULING.md). Automatic retries, distributed leases and heartbeat recovery remain future work. A crash after claim can leave a job RUNNING indefinitely.
 
 ## Scope and service contract
 
@@ -128,7 +128,7 @@ sequenceDiagram
     W->>P: Commit fenced result and COMPLETED
 ```
 
-Before Phase 6 the QUEUED row itself makes work discoverable. Workers poll and claim directly. Phase 6 switches to outbox dispatch with reconciliation for existing queued rows.
+V5 backfills existing queued rows during cutover. Workers discover work only through Kafka. PostgreSQL still serializes claims with cancellation and repair.
 
 ## Scheduling
 
@@ -155,7 +155,7 @@ flowchart TD
 - Compare database time minus earliest due instant with a configurable misfire threshold. Default to 5 seconds, ten nominal poll intervals. Ordinary poll delay within threshold produces a normal occurrence. Beyond threshold, FIRE_ONCE represents the missed window through now by one recovery occurrence keyed by the first missed instant. Record the coalesced range and advance to the first future cron instant. Bound catch-up computation without generating a backlog of jobs.
 - SKIP takes precedence when any active child exists, including a waiting retry. Record the skipped instant or range even when coalesced. Protect both occurrence uniqueness and the one-active-child rule in PostgreSQL. Quota handling records deferral, keeps the cursor due and delays the next check to avoid a hot loop. Re-evaluate misfire on readmission.
 - Pausing excludes future generation while existing jobs continue. Resume and timing edits recompute from current database time without backfilling intentionally paused time. Serialize edits and generation on the schedule row.
-- HIGH, NORMAL and LOW express best-effort priority. Weighted rotation across nonempty lanes with oldest first within each lane and periodic service for LOW applies to direct polling and publication. Test sustained HIGH pressure. No global ordering or preemption.
+- HIGH, NORMAL and LOW express best-effort priority. Weighted rotation across nonempty lanes with oldest first within each lane and periodic service for LOW applies at publication. Test sustained HIGH pressure. No global ordering or preemption.
 
 ## Execution ownership
 
@@ -174,7 +174,7 @@ sequenceDiagram
     A->>A: Execute outside transaction
 ```
 
-For direct polling, skip locked rows. For targeted dispatch, recheck after contention. A skipped lock alone never resolves a Kafka message. Recheck authoritative state. Each successful claim increments a monotonic per-job ownership version, sets worker UUID, 30-second lease and fixed deadline. Use fresh database wall time after acquiring the lock and after any blocking capacity locks, immediately before the guarded final write. Roll back the entire transaction, including tentative effects and counter changes, if the guard fails. Require RUNNING, matching worker and version, unexpired lease and unexpired deadline for every worker renewal, success, failure and effect. Never revive expired ownership during the recovery scan gap.
+For targeted dispatch, recheck after contention. A skipped lock alone never resolves a Kafka message. Recheck authoritative state. The following lease requirements apply to later distributed ownership work. Each successful claim increments a monotonic per-job ownership version, sets worker UUID, 30-second lease and fixed deadline. Use fresh database wall time after acquiring the lock and after any blocking capacity locks, immediately before the guarded final write. Roll back the entire transaction, including tentative effects and counter changes, if the guard fails. Require RUNNING, matching worker and version, unexpired lease and unexpired deadline for every worker renewal, success, failure and effect. Never revive expired ownership during the recovery scan gap.
 
 ```mermaid
 flowchart LR
@@ -206,9 +206,9 @@ When lease and deadline coincide, proposed classification gives deadline expiry 
 
 ## Messaging and failure policy
 
-From Phase 6 use one local KRaft broker with persistent storage, replication factor 1, explicit topic provisioning and automatic creation disabled. Use `taskforge.jobs.dispatch` with six partitions, seven-day retention, job ID key, producer idempotence enabled, group `taskforge-workers` and consumer auto-commit disabled. Provision a separate messaging dead-letter topic (proposed `taskforge.jobs.dispatch.dlt`) with 30-day retention.
+From Phase 6 use one local KRaft broker with persistent storage, replication factor 1, explicit topic provisioning and automatic creation disabled. Use `taskforge.jobs.dispatch` with six partitions, seven-day retention, job ID key, producer idempotence enabled, group `taskforge-workers` and consumer auto-commit disabled. Provision a separate messaging dead-letter topic (`taskforge.jobs.dispatch.dlt`) with 30-day retention.
 
-Proposed event `{"schemaVersion":1,"eventId":"547d398b-66bd-4330-ac11-08168caa6421","jobId":"42","dispatchVersion":2,"priority":"NORMAL","queuedAt":"2026-12-24T12:00:00Z"}`. Fetch payload and current policy from PostgreSQL. Dispatch versions distinguish queue generations. Ownership versions protect execution writes.
+Dispatch event `{"schemaVersion":1,"eventId":"547d398b-66bd-4330-ac11-08168caa6421","jobId":"42","dispatchVersion":2,"priority":"NORMAL","queuedAt":"2026-12-24T12:00:00Z"}`. Fetch payload and current policy from PostgreSQL. Dispatch versions distinguish queue generations. Ownership versions protect execution writes.
 
 ```mermaid
 sequenceDiagram
@@ -238,7 +238,7 @@ flowchart TD
     Done --> Prefix[Commit only contiguous resolved prefix]
 ```
 
-Resolve known stale versions, cancelled, terminal or already claimed jobs by durable state inspection. Quarantine permanently unprocessable identifiers or impossible future versions after verification. Preserve source partition and offset for diagnosis. Transient database failures must never become dead letters. Track the next offset after the highest contiguous resolved record per partition. On rebalance stop intake for revoked partitions, commit only safe progress while assigned and discard local unresolved buffers for redelivery. Keep valid database leases independent of assignment. A worker lost after offset commit is covered by lease recovery.
+Resolve known stale versions, cancelled, terminal or already claimed jobs by durable state inspection. Quarantine permanently unprocessable identifiers or impossible future versions after verification. Preserve source partition and offset for diagnosis. Transient database failures must never become dead letters. Track the next offset after the highest contiguous resolved record per partition. On rebalance stop intake for revoked partitions, commit only safe progress while assigned and discard local unresolved buffers for redelivery. Keep valid database leases independent of assignment. A worker lost after claim can leave RUNNING work stranded until future lease recovery is implemented.
 
 ```mermaid
 flowchart LR
@@ -265,11 +265,11 @@ flowchart TD
     Repair --> Old[Older deliveries become obsolete]
 ```
 
-Proposed Phase 6 repair policy records the acknowledged partition, offset and publication time against the current job generation so evidence survives published outbox cleanup. Obtain broker observations outside the transaction. Recheck the same generation and evidence under lock before repair.
+The Phase 6 repair policy records the acknowledged partition, offset and publication time against the current job generation so evidence survives published outbox cleanup. Obtain broker observations outside the transaction. Recheck the same generation and evidence under lock before repair.
 
 - Repair a confirmed missing intent that was never published, or a still-queued generation whose acknowledged offset is behind the partition log start or the group's contiguous committed position. Normal claim and cancellation races must abort obsolete repairs.
 - Age or aggregate lag alone cannot prove loss. Leave a readable, unconsumed message valid even during a long stall. For uncertain broker state, retry observation and alert on persistent age. Expired publisher claims retry the same intent.
-- Order bounded scans by next check and ID. Move deferred rows to a future check so a stalled batch cannot hide other jobs. Apply configurable grace and increasing cooldown to repairs. Validate thresholds in Phase 6 and stress-test in Phase 8 with stalled partitions, sustained backlog, expired retention and missing intent.
+- Order bounded scans by next check and ID, skipping locked rows at selection and recheck. Move deferred rows to a future check so a stalled batch cannot hide other jobs. Apply configurable grace and increasing cooldown to repairs. Validate thresholds in Phase 6 and stress-test in Phase 8 with stalled partitions, sustained backlog, expired retention and missing intent.
 
 Transport is at least once. Computation can repeat. Only fenced, transactional database effects for supported handlers are protected against duplicate commits. No exactly-once execution or arbitrary external effect guarantee.
 
@@ -294,12 +294,12 @@ erDiagram
 | Table | Logical columns and constraints |
 |---|---|
 | users | id, normalized unique email, password_hash, role, status, created_at, updated_at |
-| jobs | id, user_id, type, priority, state, payload JSONB, created_at, scheduled_at, queued_at, retry_at, started_at, finished_at, attempt_count, max_attempts, timeout_seconds, failure_code, safe failure summary, worker_id, lease_until, deadline_at, ownership_version, dispatch_version, proposed current publication evidence, next_reconcile_at, idempotency_key, request_hash, replay_of_job_id, schedule_id, occurrence_at |
+| jobs | id, user_id, type, priority, state, payload JSONB, created_at, scheduled_at, queued_at, retry_at, started_at, finished_at, attempt_count, max_attempts, timeout_seconds, failure_code, safe failure summary, worker_id, lease_until, deadline_at, ownership_version, dispatch_version, published_partition, published_offset, published_at, repair_count, next_reconcile_at, idempotency_key, request_hash, replay_of_job_id, schedule_id, occurrence_at |
 | job_attempts | id, job_id, attempt_number, created_at, worker_id, ownership_version, started_at, deadline_at, finished_at, outcome, safe failure code and detail. Unique job and attempt number |
 | job_results | job_id PK and FK, committed attempt reference, result JSONB, committed_at. Receipt or generated output is the committed effect |
 | schedules | id, user_id, cron, zone, state, handler type, payload JSONB, priority, timeout, max_attempts, next_fire_at, next_check_at, created_at, updated_at |
 | schedule_events | id, schedule_id, kind, occurrence_at, range_end, reason, metadata JSONB, created_at. Include SKIPPED and COALESCED |
-| outbox_events | id, job_id, dispatch_version, schema_version, metadata JSONB, priority, status, created_at, claim_owner, claim_token, claim_until, publish_attempts, next_attempt_at, last_error_code, published_at. Unique job and dispatch version |
+| outbox_events | id, job_id, dispatch_version, schema_version, queued_at, priority, status, created_at, claim_owner, claim_token, claim_until, publish_attempts, next_attempt_at, last_error_code, published_at. Unique job and dispatch version |
 | workers | id, instance name, status, created_at, last_heartbeat_at, concurrency, active_slots, draining_at |
 
 Use foreign keys for all depicted relationships and ensure results reference an attempt of the same job. Enforce owner consistency across schedule children and replay links. Require paired schedule and occurrence fields, unique (schedule_id, occurrence_at), and a partial unique index on non-null schedule_id for all four active states. Replays must have null schedule and occurrence. Enforce unique (user_id, idempotency_key) for supplied keys, paired key and hash, valid attempt counts, timeout bounds, nonnegative versions, valid slot counts and state-specific required fields. Only RUNNING holds current execution ownership. Retain historical worker identities.

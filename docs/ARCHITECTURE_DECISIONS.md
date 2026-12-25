@@ -98,11 +98,11 @@ These records document approved design choices. Implementation status lives in t
 
 **Context.** Long tasks may outlive a consumer assignment.
 
-**Decision and rationale.** Resolve offsets in partition order after durable claim or safe disposition. Recover claimed work by lease. Store jittered retry deadlines and business failures in PostgreSQL. Quarantine malformed transport records in Kafka.
+**Decision and rationale.** Resolve offsets in partition order after durable claim or safe disposition. Phase 6 records business failures in PostgreSQL. Lease recovery and jittered execution retries belong to later phases. Quarantine malformed transport records in Kafka.
 
 **Alternatives.** Early commits risk loss. Waiting for handler completion delays partition progress. Sleeping consumers waste capacity.
 
-**Advantages.** Recovery survives rebalances and retry histories remain queryable. Replay preserves the failed original.
+**Advantages.** Unresolved offsets survive rebalances and attempt histories remain queryable. Replay preserves the failed original.
 
 **Trade-offs and consequences.** An unresolved record delays offset progress. Duplicate computation remains possible. Monitor lag, dead letters and stranded generations separately.
 
@@ -202,3 +202,23 @@ These records document approved design choices. Implementation status lives in t
 **Advantages.** Database uniqueness and conditional closure protect supported effects. A fixed pool bounds active computation. The timeout path can invalidate ownership independently of handler exit.
 
 **Trade-offs and consequences.** Idle polling costs queries. Fairness is approximate. A paused or crashed process can leave an open attempt and reserved quota. Interim failures and timeouts terminate the job even when attempts remain. The target retry policy, lease renewal and recovery protocol remain as specified in the blueprint. Manual replay creates a separate job and effect.
+
+### ADR 016 — Atomic queue entry, ordered offsets and provable repair
+
+**Context.** Phase 6 replaces the direct polling portion of ADR 015. Submission, replay, bulk promotion and recurrence enter the same queue through different SQL paths. A process can fail between Kafka acknowledgment and database confirmation.
+
+**Decision and rationale.** Use PostgreSQL row triggers for one intent per queue generation, including migration backfill. Keep the event UUID stable across sends. An expiring token protects each publication attempt. Transfer the 4:2:1 preference to publication. Use one Kafka record per poll and synchronous per-partition commits after a durable claim, confirmed obsolete state or acknowledged transport quarantine. Pause on slot exhaustion. The executor retains the existing attempt, deadline and result guards.
+
+Store publication evidence on the job through outbox cleanup. After a configurable grace, repair only missing unpublished intent or a generation proven unreachable by log start or committed group position. Recheck the same evidence under the job lock. See [messaging policy](MESSAGING.md#evidence-based-repair).
+
+**Alternatives.** Separate application writes at every call site risk missing bulk transitions. Kafka producer transactions alone cannot cover PostgreSQL. Concurrent offset tracking could improve throughput but requires gap tracking through revocation. Redispatch based on age would obsolete readable work during long backlogs.
+
+**Consequences.** This design trades portability and throughput for explicit failure boundaries. Publication can repeat, and broker order weakens priority. An assignment change does not revoke a database attempt. Recovery of abandoned RUNNING work and automatic execution retries remain future responsibilities.
+
+### ADR 017 — Kafka runtime dependency security baseline
+
+**Context.** Trivy identified seven advisories across lz4-java 1.11.2 and snappy-java 1.1.10.7 in the Kafka 4.4.0 client dependency graph. The initial 4.4.0 broker image contained the same versions.
+
+**Decision.** Retain the Boot-managed Spring Kafka 4.2.1 and Kafka client 4.4.0. Pin the transitive codecs to lz4-java 1.11.4 and snappy-java 1.1.10.9 in Maven dependency management. Use the Apache Kafka 4.3.2 broker image for both isolated Testcontainers and Compose. It packages lz4-java 1.11.4 and snappy-java 1.1.10.11.
+
+**Consequences.** Client and broker versions differ. Verify their interoperability in CI. A custom broker image would require maintaining replacement JARs. Revisit the pins when the managed versions include the fixes. Follow the [storage precautions](MESSAGING.md#topology-and-startup) for pre-release data.

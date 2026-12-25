@@ -1,4 +1,4 @@
-# TaskForge HTTP API — Phase 5
+# TaskForge HTTP API — Phase 6
 
 Start the [backend and database](../README.md#run-the-development-foundation). The development base URL is `http://127.0.0.1:8080/api/v1`. Send JSON with `Content-Type: application/json`. Resource IDs are decimal strings. Every operation except registration and login requires `Authorization: Bearer <accessToken>`. Never send credentials over public HTTP.
 
@@ -6,7 +6,7 @@ Start the [backend and database](../README.md#run-the-development-foundation). T
 
 For API or ALL_IN_ONE startup, supply both `TASKFORGE_ADMIN_EMAIL` and `TASKFORGE_ADMIN_PASSWORD` through the JVM environment. For example, on a trusted development host use a unique email and a random password generated with `openssl rand -hex 24`. Keep it in a password manager. Leave both unset or empty to skip provisioning.
 
-WORKER and SCHEDULER skip administrator bootstrap. Bootstrap serializes account creation and inserts an ADMIN only if none exists. Existing administrators retain their credentials. A colliding USER is never promoted. A malformed or incomplete pair fails startup. Remove both bootstrap variables from the environment and local file after provisioning, then restart. Keep the JWT signing secret separate. Avoid disabling the sole administrator.
+WORKER, PUBLISHER and SCHEDULER skip administrator bootstrap. Bootstrap serializes account creation and inserts an ADMIN only if none exists. Existing administrators retain their credentials. A colliding USER is never promoted. A malformed or incomplete pair fails startup. Remove both bootstrap variables from the environment and local file after provisioning, then restart. Keep the JWT signing secret separate. Avoid disabling the sole administrator.
 
 ## Operations
 
@@ -57,7 +57,7 @@ Example accepted summary, with nullable fields omitted for readability.
 {"id":"42","userId":"7","type":"REPORT_GENERATION","priority":"HIGH","state":"SCHEDULED","createdAt":"2026-12-24T12:00:00Z","scheduledAt":"2026-12-24T12:01:00Z"}
 ```
 
-A 202 means PostgreSQL committed the job. An identical keyed request returns the current summary, even at quota or after cancellation. Equivalent report amounts such as `100`, `100.0` and `1e2` share a fingerprint. Changing normalized content under that key returns 409. Another owner can use the same key. See [fingerprinting and admission](DATABASE.md#acceptance-and-cancellation).
+A 202 means PostgreSQL committed the job and any immediately due [dispatch intent](MESSAGING.md). Kafka can be offline at acceptance. Scheduled work gets its intent on promotion. An identical keyed request returns the current summary, even at quota or after cancellation. Equivalent report amounts such as `100`, `100.0` and `1e2` share a fingerprint. Changing normalized content under that key returns 409. Another owner can use the same key. See [fingerprinting and admission](DATABASE.md#acceptance-and-cancellation).
 
 | Timing | Behavior |
 |---|---|

@@ -5,13 +5,12 @@ import java.util.concurrent.*;
 
 import com.taskforge.PostgresTest;
 import com.taskforge.api.Problem;
-import com.taskforge.config.RuntimeProperties;
+import com.taskforge.dispatch.*;
 import org.junit.jupiter.api.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
-import static com.taskforge.jobs.Job.Priority.*;
 import static org.assertj.core.api.Assertions.*;
 
 class ExecutionTest extends PostgresTest {
@@ -39,11 +38,28 @@ class ExecutionTest extends PostgresTest {
 
     private ExecutionEngine engine(Handlers handlers) {
         return new ExecutionEngine(new ExecutionSettings(1, 10, 1),
-                new RuntimeProperties(RuntimeProperties.Role.WORKER), store, handlers);
+                store, handlers);
+    }
+
+    private ScheduledExecutorService delivery;
+
+    // In-process transport fixture for deterministic executor tests. Production only consumes Kafka.
+    private void startDelivery() {
+        var rotation = new PriorityRotation();
+        var outbox = application.getBean(Outbox.class);
+        delivery = Executors.newSingleThreadScheduledExecutor();
+        delivery.scheduleWithFixedDelay(() -> {
+            if (!engine.available()) return;
+            var claim = rotation.next(outbox);
+            if (claim == null) return;
+            var event = claim.event();
+            engine.dispatch(Long.parseLong(event.jobId()), event.dispatchVersion());
+        }, 0, 10, TimeUnit.MILLISECONDS);
     }
 
     @AfterEach
     void stopEngine() throws Exception {
+        if (delivery != null) delivery.close();
         engine.stop();
     }
 
@@ -63,11 +79,11 @@ class ExecutionTest extends PostgresTest {
     }
 
     @Test
-    void pollsAllHandlersAndLeavesPastSchedulesAlone() throws Exception {
+    void dispatchesAllHandlersAndLeavesPastSchedulesAlone() throws Exception {
         long scheduled = submit(DEMO.replace("\"payload\"", """
                 "timing":{"mode":"TIMESTAMP","at":"2020-01-01T00:00:00Z"},"payload"
                 """));
-        engine.start();
+        startDelivery();
         for (String input : List.of(
                 """
                 {"type":"REPORT_GENERATION","payload":{"rows":[{"amount":0.1},{"amount":0.2}]}}
@@ -100,7 +116,7 @@ class ExecutionTest extends PostgresTest {
             var gate = new CyclicBarrier(8);
             var calls = java.util.stream.IntStream.range(0, 8).mapToObj(i -> pool.submit(() -> {
                 gate.await();
-                return store.claim(NORMAL);
+                return store.claim(id, 1);
             })).toList();
             var winners = new java.util.ArrayList<ExecutionStore.Claim>();
             for (var call : calls) call.get(10, TimeUnit.SECONDS).ifPresent(winners::add);
@@ -122,7 +138,7 @@ class ExecutionTest extends PostgresTest {
             for (int i = 0; i < 12; i++) {
                 long id = submit(DEMO);
                 var gate = new CyclicBarrier(2);
-                var claim = pool.submit(() -> { gate.await(); return store.claim(HIGH); });
+                var claim = pool.submit(() -> { gate.await(); return store.claim(id, 1); });
                 gate.await();
                 try {
                     jobs.cancel(id, owner);
@@ -142,7 +158,7 @@ class ExecutionTest extends PostgresTest {
     @Test
     void failureIsTerminalAndSanitized() {
         long id = submit(DEMO.replace("0}", "0,\"failFirstAttempts\":1}"));
-        engine.execute(store.claim(NORMAL).orElseThrow());
+        engine.execute(store.claim(id, 1).orElseThrow());
         assertThat(jobs.detail(id, owner).state()).isEqualTo(Job.State.FAILED);
         assertThat(jobs.detail(id, owner).failureSummary()).isEqualTo("Handler failed.");
         assertThat(jobs.attempts(id, owner, 0, 10).items().getFirst().outcome()).isEqualTo("FAILED");
@@ -156,7 +172,7 @@ class ExecutionTest extends PostgresTest {
     })
     void deadlineAfterLockWaitRollsBackTentativeResult(String lock) throws Exception {
         long id = submit(DEMO.replace("\"payload\"", "\"timeoutSeconds\":1,\"payload\""));
-        var claim = store.claim(HIGH).orElseThrow();
+        var claim = store.claim(id, 1).orElseThrow();
         try (var pool = Executors.newVirtualThreadPerTaskExecutor();
              var connection = db.getDataSource().getConnection();
              var statement = connection.createStatement()) {
@@ -195,7 +211,7 @@ class ExecutionTest extends PostgresTest {
         });
         long first = submit(DEMO.replace("\"payload\"", "\"timeoutSeconds\":1,\"payload\""));
         long second = submit(DEMO);
-        engine.start();
+        startDelivery();
         try {
             assertThat(interrupted.await(4, TimeUnit.SECONDS)).isTrue();
             awaitState(first, Job.State.FAILED);
@@ -224,7 +240,7 @@ class ExecutionTest extends PostgresTest {
                 FROM unnest(ARRAY['LOW','NORMAL','HIGH']) lane CROSS JOIN generate_series(1,10)
                 """, owner);
         db.update("UPDATE job_capacity SET active_count=30");
-        engine.start();
+        startDelivery();
         long last = db.queryForObject("SELECT max(id) FROM jobs WHERE priority='LOW'", Long.class);
         awaitState(last, Job.State.COMPLETED);
         assertThat(db.queryForList("""
@@ -240,7 +256,7 @@ class ExecutionTest extends PostgresTest {
     void boundedDrainInterruptsLongWorkAndLeavesWaitingJobQueued() throws Exception {
         long running = submit(DEMO.replace("0}", "20000}"));
         long waiting = submit(DEMO);
-        engine.start();
+        startDelivery();
         awaitState(running, Job.State.RUNNING);
         long started = System.nanoTime();
         engine.stop();
@@ -253,7 +269,7 @@ class ExecutionTest extends PostgresTest {
     @Test
     void rejectsStaleVersionAndRollsBackOnLateDatabaseError() {
         long id = submit(DEMO);
-        var claim = store.claim(HIGH).orElseThrow();
+        var claim = store.claim(id, 1).orElseThrow();
         db.execute("ALTER TABLE jobs ADD CONSTRAINT inject_failure CHECK (state <> 'COMPLETED')");
         try {
             assertThatThrownBy(() -> store.finish(claim, "{}", null))
@@ -275,8 +291,7 @@ class ExecutionTest extends PostgresTest {
         assertThat(settings.threads()).isEqualTo(4);
         var entered = new CountDownLatch(4);
         var release = new CountDownLatch(1);
-        engine = new ExecutionEngine(settings, new RuntimeProperties(RuntimeProperties.Role.ALL_IN_ONE),
-                store, new Handlers(mapper) {
+        engine = new ExecutionEngine(settings, store, new Handlers(mapper) {
                     @Override String execute(ExecutionStore.Claim c) throws InterruptedException {
                         assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
                         entered.countDown();
@@ -290,7 +305,7 @@ class ExecutionTest extends PostgresTest {
                 FROM generate_series(1,8)
                 """, owner);
         db.update("UPDATE job_capacity SET active_count=8");
-        engine.start();
+        startDelivery();
         try {
             assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(db.queryForObject("SELECT count(*) FROM job_attempts", Integer.class)).isEqualTo(4);
