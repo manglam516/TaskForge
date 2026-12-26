@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1–7 complete. Verified overall completion is 75%.** Phase 8 is implemented locally pending independent verification. Phases 9–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Phases 1–8 complete. Verified overall completion is 85%.** Phases 9–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -107,7 +107,7 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 - **Acceptance** — Accepted work remains accounted for after recovery. Dashboards expose lag, backlog, slot pressure and stale writes. Unresolved events survive cleanup.
 - **Documentation updates** — Add metric definitions, failure drills and retention limitations.
 
-**Implementation checkpoint** — [Phase 8 operations](OBSERVABILITY.md) covers the analytics contracts, monitoring deployment and recovery checks. Independent verification remains pending. Verified progress stays at 75%.
+**Verification checkpoint** — Java 21 clean verification passed 91 tests with no failures, errors or skips. The [distributed drill](OBSERVABILITY.md#local-verification-evidence) accounted for all 13 jobs, verified seven healthy scrape targets and exercised 26 dashboard queries. See the guide for remaining upstream image findings. Local and remote main matched at `72ef7cc8997edf96f8f94830eb0a2141f97a23fb` and [GitHub Actions passed](https://github.com/manglam516/TaskForge/actions/runs/51914736130). Verified cumulative completion is 85%.
 
 ## Phase 9 — Frontend Dashboard (95%)
 

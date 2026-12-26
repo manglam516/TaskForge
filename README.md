@@ -4,7 +4,7 @@
 
 TaskForge is a planned distributed job scheduler and task execution engine. Its central engineering problem is the gap between accepting work and finishing it. An API can lose a response after committing a job, a broker can deliver a message twice, and a worker can resume after another worker has taken over. TaskForge will make each decision recoverable from durable state.
 
-**Verified overall completion is 75%. Phases 1–7 are complete.** See the [recovery measurements](docs/WORKER_RECOVERY.md#independent-recovery-measurements).
+**Verified overall completion is 85%. Phases 1–8 are complete.** See the [recovery measurements](docs/WORKER_RECOVERY.md#independent-recovery-measurements).
 
 ## Run the development foundation
 
@@ -86,9 +86,9 @@ The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build
 
 See [ADR 013](docs/ARCHITECTURE_DECISIONS.md#adr-013--phase-2-version-baseline) for pinned versions and trade-offs.
 
-## Phase 8 local implementation
+## Phase 8 operations
 
-[Fault tolerance, analytics and observability](docs/OBSERVABILITY.md) adds four scoped analytics endpoints, structured job logs and an optional private monitoring overlay. Build the Java 21 JAR before starting the overlay. The guide covers Grafana credentials, failure drills and replay. Independent verification is pending. The cumulative target is 85%.
+[Fault tolerance, analytics and observability](docs/OBSERVABILITY.md) adds four scoped analytics endpoints, structured job logs and an optional private monitoring overlay. Build the Java 21 JAR before starting the overlay. The guide covers Grafana credentials, failure drills and replay. See the [verified backend run](https://github.com/manglam516/TaskForge/actions/runs/51914736130) and the [local drill results and image scan limitations](docs/OBSERVABILITY.md#local-verification-evidence).
 
 ## Planned capabilities beyond Phase 8
 
