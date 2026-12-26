@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1–8 complete. Verified overall completion is 85%.** Phase 9 is under verification. Phase 10 has not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Phases 1–9 complete. Verified overall completion is 95%.** Phase 10 has not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -111,7 +111,7 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 
 ## Phase 9 — Frontend Dashboard (95%)
 
-Implementation available for independent verification. Verified cumulative completion remains 85%. See the [dashboard guide and acceptance walkthrough](FRONTEND.md).
+**Verification checkpoint** — Phase 9 passed independent verification at 95% cumulative completion. The [dashboard guide](FRONTEND.md#verification-evidence) records the browser, security and test results for `743139c`. [GitHub Actions passed](https://github.com/manglam516/TaskForge/actions/runs/51921100850).
 
 - **Objective** — Expose user and administrator workflows through the browser.
 - **Dependencies** — Phase 8 APIs and analytics.

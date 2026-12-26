@@ -1,6 +1,6 @@
 # TaskForge dashboard
 
-Phase 9 targets 95% cumulative completion after independent verification. Verified progress remains 85%. See [the roadmap](DEVELOPMENT_ROADMAP.md), [ADR 010](ARCHITECTURE_DECISIONS.md#adr-010--polling-react-dashboard) and [HTTP contracts](API.md).
+Phase 9 is complete. Verified cumulative progress is 95%. See [the roadmap](DEVELOPMENT_ROADMAP.md), [ADR 010](ARCHITECTURE_DECISIONS.md#adr-010--polling-react-dashboard) and [HTTP contracts](API.md).
 
 ## Run locally
 
@@ -68,6 +68,15 @@ npm run e2e
 Vitest and React Testing Library exercise forms, roles, queries and failures. Playwright requires a running disposable environment. Export TF_UI_URL for the UI origin if different from http://127.0.0.1:5173. Supply TF_TEST_ADMIN and TF_TEST_PASSWORD through the test process environment. Without credentials the browser workflows skip. They register users, change account status, execute jobs and create schedules. Set TF_SCREENSHOTS=1 only on isolated test data to regenerate the guide images. Remove the disposable environment afterwards. Scan changed sources with Gitleaks in directory mode using --redact.
 
 For a production-build check, serve frontend/dist at /usr/share/nginx/html and mount [nginx.conf](../frontend/nginx.conf) as /etc/nginx/conf.d/default.conf in an unprivileged Nginx container. Listen on container port 8080 and bind only to loopback during testing. Resolve api to the backend on port 8080 or change the upstream in a temporary copy. The SPA fallback handles direct links. Only versioned API requests use the upstream.
+
+## Verification evidence
+
+Implementation `743139c` passed [hosted backend verification](https://github.com/manglam516/TaskForge/actions/runs/51921100850). The frontend checks ran locally against the production bundle served by Nginx.
+
+- Clean npm installation, TypeScript, ESLint, 21 Vitest tests and the production build passed. Java 21 Maven clean verification passed 92 tests without failures, errors or skips.
+- Three Chromium journeys exercised real job execution for all handlers, one-time timing modes, a generated recurring job, cancellation, replay, worker monitoring, account controls and same-tab user isolation. The outage and expired-session cases used intercepted 503 and 401 responses.
+- Desktop, tablet and phone checks at 1440, 820 and 390 pixels found no page overflow. Wide tables scroll locally. Automated accessibility checks covered representative screens and keyboard checks included the mobile menu. Other browser engines remain unverified.
+- npm audit, Trivy dependency scans and Gitleaks reported no findings in the checked dependencies and changes. These checks do not cover container image advisories.
 
 ## Troubleshooting
 

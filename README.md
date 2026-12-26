@@ -4,7 +4,7 @@
 
 TaskForge is a planned distributed job scheduler and task execution engine. Its central engineering problem is the gap between accepting work and finishing it. An API can lose a response after committing a job, a broker can deliver a message twice, and a worker can resume after another worker has taken over. TaskForge will make each decision recoverable from durable state.
 
-**Verified overall completion is 85%. Phases 1–8 are complete.** See the [recovery measurements](docs/WORKER_RECOVERY.md#independent-recovery-measurements).
+**Verified overall completion is 95%. Phases 1–9 are complete.** See the [recovery measurements](docs/WORKER_RECOVERY.md#independent-recovery-measurements).
 
 ## Run the development foundation
 
@@ -92,7 +92,7 @@ See [ADR 013](docs/ARCHITECTURE_DECISIONS.md#adr-013--phase-2-version-baseline) 
 
 ## Phase 9 dashboard
 
-With the API on port 8080, run `cd frontend`, `npm ci` and `npm run dev`. Open the local Vite URL and create an account. The [frontend guide](docs/FRONTEND.md) covers browser requirements, Nginx, screenshots, owner and administrator workflows and tests. Phase 9 targets 95% after independent verification.
+With the API on port 8080, run `cd frontend`, `npm ci` and `npm run dev`. Open the local Vite URL and create an account. The [frontend guide](docs/FRONTEND.md) covers browser requirements, Nginx, screenshots, owner and administrator workflows and tests. See the [Phase 9 verification evidence](docs/FRONTEND.md#verification-evidence).
 
 ## Application architecture
 
