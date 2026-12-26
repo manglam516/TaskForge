@@ -434,6 +434,8 @@ Limit request bodies before expensive parsing, validate types and allowlist sort
 
 ## Dashboard and telemetry
 
+The [dashboard implementation](FRONTEND.md) uses a same-origin API proxy, memory-only bearer sessions and TanStack Query for request cancellation and polling. Owner and system views have separate resources. UTC creation buckets show volume, while current state counts describe execution outcomes for the selected cohort. Retry history comes from individual attempts. Schedule management remains owner-scoped for every role.
+
 Phase 9 uses React, TypeScript, Vite, Tailwind CSS, React Router, Axios and Recharts. Provide registration, login, account details and logout that clears client credentials. Use protected routes and role-based navigation. Owners see statistics, trends, handler-specific forms for all one-time modes, filterable history, details, results, attempt timelines, failed-job replay and schedule management. Administrators get system overview, workers, all jobs, business dead letters and account status controls. Poll visible monitoring pages every five seconds by default, configurable. Suspend hidden or unmounted views and avoid overlapping requests. WebSockets and SSE require later approval.
 
 ```mermaid

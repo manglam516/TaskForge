@@ -90,12 +90,11 @@ See [ADR 013](docs/ARCHITECTURE_DECISIONS.md#adr-013--phase-2-version-baseline) 
 
 [Fault tolerance, analytics and observability](docs/OBSERVABILITY.md) adds four scoped analytics endpoints, structured job logs and an optional private monitoring overlay. Build the Java 21 JAR before starting the overlay. The guide covers Grafana credentials, failure drills and replay. See the [verified backend run](https://github.com/manglam516/TaskForge/actions/runs/51914736130) and the [local drill results and image scan limitations](docs/OBSERVABILITY.md#local-verification-evidence).
 
-## Planned capabilities beyond Phase 8
+## Phase 9 dashboard
 
-- Expose the existing APIs through a React dashboard.
-- Give owners private job and schedule views and administrators system-wide management and monitoring.
+With the API on port 8080, run `cd frontend`, `npm ci` and `npm run dev`. Open the local Vite URL and create an account. The [frontend guide](docs/FRONTEND.md) covers browser requirements, Nginx, screenshots, owner and administrator workflows and tests. Phase 9 targets 95% after independent verification.
 
-## Planned architecture
+## Application architecture
 
 ```mermaid
 flowchart LR
@@ -109,7 +108,7 @@ flowchart LR
     Workers -->|Claims, leases and results| DB
 ```
 
-The diagram includes a future frontend. The current backend publishes one versioned job reference per queue generation through the PostgreSQL outbox. Workers use Kafka for discovery and lock the matching PostgreSQL job to claim it. Delivery can repeat. See [messaging operations](docs/MESSAGING.md#operations-and-trade-offs) for diagnostics and limitations.
+The current backend publishes one versioned job reference per queue generation through the PostgreSQL outbox. Workers use Kafka for discovery and lock the matching PostgreSQL job to claim it. Delivery can repeat. See [messaging operations](docs/MESSAGING.md#operations-and-trade-offs) for diagnostics and limitations.
 
 | Area | Planned tools |
 |---|---|

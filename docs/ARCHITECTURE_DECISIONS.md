@@ -132,6 +132,8 @@ These records document approved design choices. Implementation status lives in t
 
 **Trade-offs and consequences.** Views lag by a polling interval. Bound request frequency and cancel obsolete requests. Server authorization remains mandatory.
 
+**Phase 9 implementation.** [Browser architecture and validation](FRONTEND.md) uses TanStack Query to coordinate visible reads and cancellation across React routes. This adds one dependency and avoids maintaining per-component timers. Memory-only credentials require sign-in after reload and limit persistence on shared devices. Same-origin proxies keep the API target out of client configuration. Nginx serves the built SPA with history fallback. Grafana stays separate.
+
 ## Group 6 — Operations and evidence
 
 ### ADR 011 — Compose deployment and metrics
