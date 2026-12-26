@@ -325,6 +325,7 @@ class ExecutionTest extends PostgresTest {
         var timer = registry.timer("taskforge.execution", "handler", "DEMO_TASK", "outcome", "COMPLETED");
         var stale = registry.counter("taskforge.stale.writes");
         long before = timer.count();
+        double micros = timer.totalTime(TimeUnit.MICROSECONDS);
         double rejections = stale.count();
         long id = submit(DEMO);
         var claim = store.claim(id, 1).orElseThrow();
@@ -332,6 +333,11 @@ class ExecutionTest extends PostgresTest {
         engine.execute(claim);
         assertThat(store.claim(id, 1)).isEmpty();
         assertThat(timer.count()).isEqualTo(before + 1);
+        long elapsed = db.queryForObject("""
+                SELECT (extract(epoch FROM finished_at-started_at)*1000000)::bigint
+                FROM job_attempts WHERE job_id=?
+                """, Long.class, id);
+        assertThat(timer.totalTime(TimeUnit.MICROSECONDS) - micros).isEqualTo((double) elapsed);
         assertThat(stale.count()).isEqualTo(rejections);
         assertThat(store.finish(claim, "{}", null)).isFalse();
         assertThat(stale.count()).isEqualTo(rejections + 1);

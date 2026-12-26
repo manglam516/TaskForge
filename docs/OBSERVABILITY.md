@@ -66,7 +66,7 @@ Prometheus discovers replica addresses using Compose DNS every ten seconds and s
 | taskforge_workers_active, taskforge_workers_stale | Fresh ACTIVE registrations and non-stopped registrations missing three heartbeat intervals |
 | taskforge_slots_busy, taskforge_slots_capacity | Reserved execution slots and configured concurrency per live worker |
 | taskforge_execution_seconds | Attempt duration through settlement by handler and outcome. Count supplies throughput |
-| taskforge_recovery_seconds | ABANDONED lease expiry to observed recovery commit. Count supplies expirations. Synchronize host and database clocks |
+| taskforge_recovery_seconds | ABANDONED lease expiry to the recorded attempt finish. Count supplies expirations |
 | taskforge_stale_writes_total | Rejected renewals and ownership or expiry guards on settlement |
 | taskforge_retry_total, taskforge_repairs_total, taskforge_publish_failures_total | Committed retry decisions, dispatch repairs and failed broker send attempts |
 | taskforge_schedule_delay_seconds, taskforge_cron_delay_seconds | Due time to promotion for delayed jobs and retries, and fire time to recurring decision |
@@ -74,7 +74,7 @@ Prometheus discovers replica addresses using Compose DNS every ten seconds and s
 | http_server_requests_seconds | Submission request rate and mean latency including rejected requests and keyed repeats |
 | jvm_memory_used_bytes, jvm_threads_live_threads, process_cpu_usage, hikaricp_connections_active | Heap, thread count, CPU fraction and active JDBC connections by process |
 
-Timers export count, cumulative seconds and rolling maximum seconds. The dashboards use weighted means. No percentile histogram is enabled. Metric labels use bounded roles, handlers, outcomes and decision kinds. Follow the server-generated correlationId (for example job-42) through structured acceptance, publication, repair, claim and settlement events. Errors have a separate request UUID returned in X-Correlation-ID. Keep logs private. Never log tokens, email, request bodies, results or idempotency keys. Observations can be lost between commit and logging. Reconstruct history from jobs and attempts.
+Execution and recovery timers use PostgreSQL timestamps at both ends. They update after commit and exclude commit latency. If the database clock moves backward, the observation counts with zero duration. Timers export count, cumulative seconds and rolling maximum seconds. The dashboards use weighted means. No percentile histogram is enabled. Metric labels use bounded roles, handlers, outcomes and decision kinds. Follow the server-generated correlationId (for example job-42) through structured acceptance, publication, repair, claim and settlement events. Errors have a separate request UUID returned in X-Correlation-ID. Keep logs private. Never log tokens, email, request bodies, results or idempotency keys. Observations can be lost between commit and logging. Reconstruct history from jobs and attempts.
 
 ## Failure drills
 

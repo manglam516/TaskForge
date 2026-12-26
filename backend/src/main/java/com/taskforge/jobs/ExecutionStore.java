@@ -162,7 +162,7 @@ class ExecutionStore {
             jobs.changeCapacity(o.owner, -1);
         }
         // Job and attempt are locked. A late guard failure rolls back even provisional effects.
-        int changed = sql.sql("""
+        var settled = sql.sql("""
                 WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), closed AS (
                     UPDATE job_attempts SET outcome=?, finished_at=t, failure_code=?, failure_summary=?
                     FROM stamp WHERE id=? AND outcome='RUNNING'
@@ -175,22 +175,28 @@ class ExecutionStore {
                 FROM closed c WHERE j.id=? AND state='RUNNING' AND worker_id=? AND ownership_version=?
                     AND attempt_count=? AND (lease_until<=c.finished_at)=?
                     AND (c.finished_at<deadline_at OR ?)
+                RETURNING c.finished_at
                 """).params(outcome, failure == null ? null : failure.name(), failure == null ? null : failure.summary,
                 o.attemptId, state, retry, retry, retry ? RetryPolicy.delayMillis(o.number) : 0L,
-                o.id, o.worker, o.version, o.number, expiry, expiry).update();
-        if (changed != 1) {
+                o.id, o.worker, o.version, o.number, expiry, expiry).query((r, i) -> r.getTimestamp(1).toInstant()).optional();
+        if (settled.isEmpty()) {
             stale();
             throw new Expired();
         }
         Telemetry.committed(() -> {
             JobLog.event(o.id, outcome);
-            var now = Instant.now();
+            // Both endpoints must use the database clock. Micrometer drops negative durations.
+            var finished = settled.orElseThrow();
             Metrics.timer("taskforge.execution", "outcome", outcome, "handler", o.type)
-                    .record(Duration.between(o.started, now));
+                    .record(elapsed(o.started, finished));
             if (retry) Metrics.counter("taskforge.retry").increment();
             if (failure == Failure.ABANDONED) {
-                Metrics.timer("taskforge.recovery").record(Duration.between(o.lease, now));
+                Metrics.timer("taskforge.recovery").record(elapsed(o.lease, finished));
             }
         });
+    }
+
+    private static Duration elapsed(Instant start, Instant finish) {
+        return finish.isBefore(start) ? Duration.ZERO : Duration.between(start, finish);
     }
 }

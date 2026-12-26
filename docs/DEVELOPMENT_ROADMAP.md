@@ -107,7 +107,7 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 - **Acceptance** — Accepted work remains accounted for after recovery. Dashboards expose lag, backlog, slot pressure and stale writes. Unresolved events survive cleanup.
 - **Documentation updates** — Add metric definitions, failure drills and retention limitations.
 
-**Verification checkpoint** — Java 21 clean verification passed 91 tests with no failures, errors or skips. The [distributed drill](OBSERVABILITY.md#local-verification-evidence) accounted for all 13 jobs, verified seven healthy scrape targets and exercised 26 dashboard queries. See the guide for remaining upstream image findings. Local and remote main matched at `72ef7cc8997edf96f8f94830eb0a2141f97a23fb` and [GitHub Actions passed](https://github.com/manglam516/TaskForge/actions/runs/51914736130). Verified cumulative completion is 85%.
+**Verification checkpoint** — Java 21 clean verification passed 92 tests with zero failures, errors or skips after correcting a CI race in the schedule edit test and measuring attempt durations with the database clock. The [distributed drill](OBSERVABILITY.md#local-verification-evidence) accounted for all 13 jobs, verified seven healthy scrape targets and exercised 26 dashboard queries. See the guide for remaining upstream image findings. Local and remote main matched at `72ef7cc8997edf96f8f94830eb0a2141f97a23fb` and [GitHub Actions passed](https://github.com/manglam516/TaskForge/actions/runs/51914736130). Verified cumulative completion is 85%.
 
 ## Phase 9 — Frontend Dashboard (95%)
 

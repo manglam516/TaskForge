@@ -180,10 +180,34 @@ class SchedulingTest extends PostgresTest {
         long id = schedule(100);
         race(scheduler::poll, () -> api.patch(user, id, mapper.readTree(
                 "{\"priority\":\"HIGH\",\"payload\":{\"durationMs\":42}}")));
+        // A patch holding the row lock makes SKIP LOCKED defer this occurrence by one pass.
+        scheduler.poll();
         assertThat(count("jobs")).isOne();
         assertThat(db.queryForObject("SELECT priority || (payload->>'durationMs') FROM jobs", String.class))
                 .isIn("NORMAL0", "HIGH42");
         assertThat(api.get(user, id).priority()).isEqualTo(Job.Priority.HIGH);
+        capacity(1);
+    }
+
+    @Test
+    void templateLockDefersGenerationUntilTheNextPoll() {
+        long id = schedule(100);
+        var original = api.get(user, id);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            application.getBean(TransactionTemplate.class).executeWithoutResult(status -> {
+                api.patch(user, id, mapper.readTree("""
+                        {"priority":"HIGH","payload":{"durationMs":42}}
+                        """));
+                assertThatCode(() -> pool.submit(scheduler::poll).get(5, TimeUnit.SECONDS))
+                        .doesNotThrowAnyException();
+                assertThat(count("jobs")).isZero();
+            });
+        }
+        assertThat(api.get(user, id).nextFireAt()).isEqualTo(original.nextFireAt());
+        scheduler.poll();
+        scheduler.poll();
+        assertThat(db.queryForList("SELECT priority || (payload->>'durationMs') FROM jobs", String.class))
+                .containsExactly("HIGH42");
         capacity(1);
     }
 
