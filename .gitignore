@@ -44,3 +44,9 @@ application-*.local.*
 *.hprof
 hs_err_pid*.log
 .mvn/settings.xml
+
+# Local benchmark response ledgers and probe output
+/*-measure.csv
+/*-warm.csv
+/visibility.jsonl
+__pycache__/

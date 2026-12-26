@@ -51,10 +51,13 @@ class DispatchConsumer {
             active = consumer;
             consumer.subscribe(List.of(TOPIC));
             while (!loop.isShutdown()) {
-                if (target.available()) consumer.resume(consumer.paused());
+                boolean available = target.available();
+                if (available) consumer.resume(consumer.paused());
                 else consumer.pause(consumer.assignment());
                 // One fetched record, no asynchronous commits and no unresolved local prefix.
-                for (var record : consumer.poll(poll)) {
+                // No record can wake a fully paused poll when a short handler releases a slot.
+                var wait = !available && poll.toMillis() > 10 ? Duration.ofMillis(10) : poll;
+                for (var record : consumer.poll(wait)) {
                     var tp = new TopicPartition(record.topic(), record.partition());
                     if (!resolve(record)) {
                         consumer.seek(tp, record.offset());

@@ -236,3 +236,23 @@ Store publication evidence on the job through outbox cleanup. After a configurab
 **Decision.** Read bounded creation windows from indexed PostgreSQL history. Apply ownership inside each owner query. Administrator state and time aggregates share a repeatable-read snapshot. Keep job correlation in structured logs. Use Boot-managed Micrometer with the Prometheus registry, a separate private management listener and provisioned Grafana. With monitoring enabled, sample Kafka and database backlog outside dispatch transactions on publisher roles. Pin the full distroless Grafana image because the slim build lacks the required Prometheus data source.
 
 **Alternatives and consequences.** Per-user metric labels risk disclosure and unbounded series. An analytics store would require another consistency protocol. Direct aggregation costs database reads. Counters reset on restart and a crash after commit can omit an observation. The [runbook](OBSERVABILITY.md) uses database records for reconciliation and distinguishes stale telemetry from recovery authority.
+
+### ADR 020 — Package once and preserve the dispatch boundary
+
+**Decision.** Build one Java 21 image for all roles and a separate Nginx image. Keep the API independently available during broker outages. Resolve the Compose API name at request time so replacing an API container does not require restarting the browser gateway. Disable upstream retries. Use the private overlay to remove development port mappings.
+
+**Consequences.** Image rebuilds replace host JAR mounts. The synchronous producer has no subsequent record to batch before its acknowledgement, so it sets linger to zero. A paused consumer checks for freed slots within a 10 ms poll interval. An idle consumer retains the configured poll. This trades more frequent wakeups at saturation for less idle slot time. The claim, durability, offset and fencing rules are unchanged. See [benchmark evidence](BENCHMARKS.md).
+
+### ADR 021 — Reduce work under the capacity locks
+
+**Decision.** Keep exact global and owner counters. The original distributed diagnostic spent 222.8 aggregate seconds acquiring the global lock across concurrent sessions. Its mean lock statement took 42.5 ms. Increasing the API pool would add contenders. Independent per-worker quotas would require a new allocation and recovery protocol.
+
+Acquire both rows with a global-first ordered locking read. In the next statement, check the owner and key against a fresh snapshot, skip repeat charges and use the two successful updates to gate insertion. Build a fresh summary from the request and database-returned identity and timestamps. Read the winning job only on repeats. A single statement using the pre-wait snapshot for key resolution could reject an identical concurrent request at capacity.
+
+Stage a success result under job and attempt locks before entering the counter section. Decrement the owner only after the global decrement returns a row. Run the database-clock lease and deadline fence after all lock waits. Any failed guard rolls back the provisional result and both decrements. Retries keep both reservations. Receipt settlement similarly depends on the locked job, then the locked event and live claim token. It records only matching-generation evidence. No Kafka calls occur in these transactions.
+
+**Consequences.** The hot path uses PostgreSQL-specific writable CTEs. The exact global limit still serializes admissions and terminal settlements. [Measured comparisons](BENCHMARKS.md) distinguish this change from local JVM tuning.
+
+### ADR 022 — Minimize the private database and dashboard images
+
+The private database starts as its existing PostgreSQL UID on the same Debian release, eliminating root startup and gosu. Its volume must already be writable by that UID. The Grafana image replaces ADR 019's full runtime with the matching slim server and only its bundled Prometheus plugin. This removes unused integrations while retaining the provisioned dashboards. Upstream image refreshes require checking digests, volume compatibility, the data source and [remaining advisories](BENCHMARKS.md#remediation-security-review).

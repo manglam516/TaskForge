@@ -1,0 +1,10 @@
+services:
+  postgres:
+    command: [postgres, -c, shared_preload_libraries=pg_stat_statements, -c, track_io_timing=on]
+  api:
+    environment:
+      SPRING_PROFILES_ACTIVE: dev,monitoring
+      HEALTH_PORT: "9091"
+      TASKFORGE_METRICS_ADDRESS: 127.0.0.1
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/taskforge?ApplicationName=api
+      _JAVA_OPTIONS: -Xms96m -Xmx128m -XX:TieredStopAtLevel=1 -XX:ActiveProcessorCount=1 -Xlog:gc

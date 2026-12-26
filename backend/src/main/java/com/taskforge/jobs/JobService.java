@@ -51,57 +51,76 @@ class JobService {
     }
 
     private Accepted admit(long owner, Submission request, String key, String hash, Long replay) {
-        int systemCount = lockSystem();
-        int userCount = lockUser(owner);
-        // A separate READ COMMITTED statement sees the winner after any lock wait.
-        if (key != null) {
-            var existing = em.createQuery("FROM Job WHERE userId=:owner AND idempotencyKey=:key", Job.class)
-                    .setParameter("owner", owner).setParameter("key", key).getResultList();
-            if (!existing.isEmpty()) {
-                Job job = existing.getFirst();
-                if (!job.requestHash.equals(hash)) {
-                    throw new Problem(409, "IDEMPOTENCY_CONFLICT", "Key belongs to a different request.");
-                }
-                return new Accepted(job.summary(), false);
-            }
-        }
-        if (!reserve(owner, systemCount, userCount)) {
-            throw new Problem(429, "JOB_QUOTA_EXCEEDED", "Active job limit reached.");
-        }
+        boolean available = lockCapacity(owner);
+        // A new READ COMMITTED statement must see any winner committed while we waited.
+        // A matching key bypasses quota, but never increments either counter.
         boolean immediate = request.delaySeconds() == null && request.at() == null;
-        long id = sql.sql("""
+        record Admission(Long previous, Long id, Instant created, Instant scheduled, Instant queued) {}
+        var row = sql.sql("""
+                WITH previous AS MATERIALIZED (
+                    SELECT id FROM jobs WHERE user_id=:owner AND idempotency_key=:key
+                ), reserved AS (
+                    UPDATE job_capacity SET active_count=active_count+1
+                    WHERE (user_id IS NULL OR user_id=:owner) AND :available
+                        AND NOT EXISTS (SELECT FROM previous) RETURNING 1
+                ), created AS (
                 INSERT INTO jobs(user_id,type,priority,payload,timeout_seconds,max_attempts,state,
                                  scheduled_at,queued_at,idempotency_key,request_hash,replay_of_job_id)
-                VALUES (:owner,:type,:priority,CAST(:payload AS jsonb),:timeout,:attempts,:state,
+                SELECT :owner,:type,:priority,CAST(:payload AS jsonb),:timeout,:attempts,:state,
                         COALESCE(CAST(:at AS timestamptz),
                                  statement_timestamp() + CAST(:delay AS integer) * interval '1 second'),
-                        CASE WHEN :immediate THEN statement_timestamp() END,:key,:hash,:source)
-                RETURNING id
-                """).param("owner", owner).param("type", request.type().name())
+                        CASE WHEN :immediate THEN statement_timestamp() END,:key,:hash,:source
+                WHERE (SELECT count(*) FROM reserved)=2
+                RETURNING id,created_at,scheduled_at,queued_at
+                )
+                SELECT (SELECT id FROM previous),c.id,c.created_at,c.scheduled_at,c.queued_at
+                FROM (VALUES (1)) AS singleton(n) LEFT JOIN created c ON true
+                """).param("available", available).param("owner", owner).param("type", request.type().name())
                 .param("priority", request.priority().name()).param("payload", request.payload())
                 .param("timeout", request.timeoutSeconds()).param("attempts", request.maxAttempts())
                 .param("state", immediate ? "QUEUED" : "SCHEDULED").param("immediate", immediate)
                 .param("at", request.at() == null ? null : request.at().atOffset(ZoneOffset.UTC))
                 .param("delay", request.delaySeconds()).param("key", key).param("hash", hash)
-                .param("source", replay).query(Long.class).single();
+                .param("source", replay).query((r, n) -> new Admission(r.getObject(1, Long.class),
+                        r.getObject(2, Long.class), instant(r.getTimestamp(3)), instant(r.getTimestamp(4)),
+                        instant(r.getTimestamp(5)))).single();
+        if (row.previous() != null) {
+            Job job = em.find(Job.class, row.previous());
+            if (!job.requestHash.equals(hash)) {
+                throw new Problem(409, "IDEMPOTENCY_CONFLICT", "Key belongs to a different request.");
+            }
+            return new Accepted(job.summary(), false);
+        }
+        if (!available) throw new Problem(429, "JOB_QUOTA_EXCEEDED", "Active job limit reached.");
+        if (row.id() == null) throw new IllegalStateException("Admission did not reserve two counters");
+        long id = row.id();
         com.taskforge.config.Telemetry.committed(() ->
                 com.taskforge.api.JobLog.event(id, replay == null ? "accepted" : "replayed"));
-        return new Accepted(em.find(Job.class, id).summary(), true);
+        return new Accepted(new Job.Summary(Long.toString(id), Long.toString(owner), request.type(),
+                request.priority(), immediate ? Job.State.QUEUED : Job.State.SCHEDULED,
+                row.created(), row.scheduled(), row.queued(), null, Objects.toString(replay, null), null, null), true);
+    }
+
+    private static Instant instant(java.sql.Timestamp value) {
+        return value == null ? null : value.toInstant();
     }
 
     boolean reserveOccurrence(long owner) {
-        return reserve(owner, lockSystem(), lockUser(owner));
-    }
-
-    private boolean reserve(long owner, int systemCount, int userCount) {
-        if (systemCount >= limits.system() || userCount >= limits.user()) return false;
-        changeCapacity(owner, 1);
+        if (!lockCapacity(owner)) return false;
+        int changed = sql.sql("UPDATE job_capacity SET active_count=active_count+1 WHERE user_id IS NULL OR user_id=?")
+                .param(owner).update();
+        if (changed != 2) throw new IllegalStateException("Missing capacity row");
         return true;
     }
 
-    int lockSystem() {
-        return sql.sql("SELECT active_count FROM job_capacity WHERE user_id IS NULL FOR UPDATE")
-                .query(Integer.class).single();
+    private boolean lockCapacity(long owner) {
+        // Counter identities never change. Lock the global row before the owner in every transaction.
+        var counts = sql.sql("""
+                SELECT active_count FROM job_capacity WHERE user_id IS NULL OR user_id=?
+                ORDER BY user_id NULLS FIRST FOR UPDATE
+                """).param(owner).query(Integer.class).list();
+        if (counts.size() != 2) throw new IllegalStateException("Missing capacity row");
+        return counts.getFirst() < limits.system() && counts.getLast() < limits.user();
     }
 
     int lockUser(long owner) {
@@ -109,10 +128,16 @@ class JobService {
                 .param(owner).query(Integer.class).single();
     }
 
-    void changeCapacity(long owner, int delta) {
-        int rows = sql.sql("UPDATE job_capacity SET active_count=active_count+? WHERE user_id IS NULL OR user_id=?")
-                .params(delta, owner).update();
-        if (rows != 2) throw new IllegalStateException("Missing capacity row");
+    void releaseCapacity(long owner) {
+        // The owner update consumes the global update's RETURNING row, enforcing lock order.
+        int changed = sql.sql("""
+                WITH released AS (
+                    UPDATE job_capacity SET active_count=active_count-1 WHERE user_id IS NULL RETURNING 1
+                )
+                UPDATE job_capacity SET active_count=active_count-1
+                WHERE user_id=? AND EXISTS (SELECT FROM released)
+                """).param(owner).update();
+        if (changed != 1) throw new IllegalStateException("Missing capacity row");
     }
 
     @Transactional
@@ -121,14 +146,12 @@ class JobService {
         if (!job.state.cancellable()) {
             throw new Problem(409, "NOT_CANCELLABLE", "Current state prevents cancellation.");
         }
-        lockSystem();
-        lockUser(job.userId);
         int changed = sql.sql("""
                 UPDATE jobs SET state='CANCELLED', finished_at=clock_timestamp(), retry_at=NULL
                 WHERE id=? AND state IN ('SCHEDULED','QUEUED','RETRY_PENDING')
                 """).param(id).update();
         if (changed != 1) throw new Problem(409, "NOT_CANCELLABLE", "Job state changed.");
-        changeCapacity(job.userId, -1);
+        releaseCapacity(job.userId);
         em.refresh(job);
         return job.summary();
     }

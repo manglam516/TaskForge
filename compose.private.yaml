@@ -1,0 +1,14 @@
+# Compose 2.24.4+. Only Nginx and optional loopback Grafana retain host mappings.
+services:
+  postgres:
+    build: ./deployment/postgres
+    image: ${COMPOSE_PROJECT_NAME}-postgres:local
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    ports: !reset []
+  kafka:
+    build: ./deployment/kafka
+    image: ${COMPOSE_PROJECT_NAME}-kafka:local
+    ports: !reset []
+  api:
+    ports: !reset []

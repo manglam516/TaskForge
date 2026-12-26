@@ -1,0 +1,774 @@
+{
+  "single0": {
+    "driver": [
+      {
+        "label": "warm",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 2100,
+        "seconds": 10,
+        "missed": 38,
+        "throttled": 0,
+        "status": {
+          "202": 2062
+        },
+        "freshPerSecond": 206.2,
+        "errorFraction": 0,
+        "acceptedMs": [
+          6.489667000001646,
+          45.62141600000177,
+          376.9272089999977
+        ]
+      },
+      {
+        "label": "measure",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 4200,
+        "seconds": 20,
+        "missed": 0,
+        "throttled": 0,
+        "status": {
+          "202": 4200
+        },
+        "freshPerSecond": 210,
+        "errorFraction": 0,
+        "acceptedMs": [
+          4.48808299999655,
+          25.319041999995534,
+          110.07775000000402
+        ]
+      }
+    ],
+    "dbDuringLoad": {
+      "capacityWaiters": {
+        "mean": 0.483,
+        "p95": 3.0,
+        "max": 3.0
+      },
+      "allLockWaiters": {
+        "mean": 0.483,
+        "p95": 3.0,
+        "max": 3.0
+      },
+      "apiNonIdle": {
+        "mean": 1.492,
+        "p95": 5.0,
+        "max": 5.0
+      },
+      "oldestApiTransactionMs": {
+        "mean": 5.575,
+        "p95": 14.0,
+        "max": 298.0
+      },
+      "activeJobs": {
+        "mean": 737.758,
+        "p95": 933.0,
+        "max": 946.0
+      },
+      "outstandingOutbox": {
+        "mean": 510.017,
+        "p95": 696.0,
+        "max": 733.0
+      }
+    },
+    "apiThroughCapture": {
+      "max_active": 4.0,
+      "max_pending": 2.0,
+      "max_acquire_seconds_max": 0.408817167,
+      "throttledPeriods": 0,
+      "gcPauses": 168,
+      "gcTotalMs": 1039.348,
+      "gcMaxMs": 365.224
+    },
+    "highestTotalSql": [
+      {
+        "calls": 11859,
+        "meanMs": 1.215,
+        "maximumMs": 401.44,
+        "totalMs": 14405,
+        "prefix": "SELECT active_count FROM job_capacity WHERE user_id IS NULL FOR UPDATE"
+      },
+      {
+        "calls": 6262,
+        "meanMs": 0.251,
+        "maximumMs": 5.54,
+        "totalMs": 1571,
+        "prefix": "INSERT INTO jobs(user_id,type,priority,payload,timeout_seconds,max_attempts,state, scheduled_at,queued_at"
+      },
+      {
+        "calls": 5597,
+        "meanMs": 0.217,
+        "maximumMs": 7.27,
+        "totalMs": 1213,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), closed AS ( UPDATE job_attempts SET outcome=$1, "
+      },
+      {
+        "calls": 5599,
+        "meanMs": 0.211,
+        "maximumMs": 4.54,
+        "totalMs": 1183,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), claimed AS ( UPDATE jobs SET state=$5,started_at"
+      },
+      {
+        "calls": 5597,
+        "meanMs": 0.176,
+        "maximumMs": 4.79,
+        "totalMs": 987,
+        "prefix": "INSERT INTO job_results(job_id,attempt_id,result) VALUES ($1,$2,CAST($3 AS jsonb))"
+      },
+      {
+        "calls": 5660,
+        "meanMs": 0.096,
+        "maximumMs": 0.99,
+        "totalMs": 544,
+        "prefix": "UPDATE jobs SET published_partition=$1,published_offset=$2,published_at=clock_timestamp() WHERE id=$3 AND"
+      }
+    ]
+  },
+  "dist0": {
+    "driver": [
+      {
+        "label": "warm",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 2100,
+        "seconds": 10.276293583000003,
+        "missed": 1250,
+        "throttled": 0,
+        "status": {
+          "202": 850
+        },
+        "freshPerSecond": 82.71464737112501,
+        "errorFraction": 0,
+        "acceptedMs": [
+          255.1285829999979,
+          1068.8675000000003,
+          1734.0454580000005
+        ]
+      },
+      {
+        "label": "measure",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 4200,
+        "seconds": 20.106872833999994,
+        "missed": 1591,
+        "throttled": 0,
+        "status": {
+          "202": 2609
+        },
+        "freshPerSecond": 129.75662707670162,
+        "errorFraction": 0,
+        "acceptedMs": [
+          135.91266699999687,
+          712.1077920000025,
+          1065.4694999999992
+        ]
+      }
+    ],
+    "dbDuringLoad": {
+      "capacityWaiters": {
+        "mean": 7.413,
+        "p95": 13.0,
+        "max": 14.0
+      },
+      "allLockWaiters": {
+        "mean": 7.521,
+        "p95": 13.0,
+        "max": 15.0
+      },
+      "apiNonIdle": {
+        "mean": 4.529,
+        "p95": 5.0,
+        "max": 5.0
+      },
+      "oldestApiTransactionMs": {
+        "mean": 136.174,
+        "p95": 414.0,
+        "max": 791.0
+      },
+      "activeJobs": {
+        "mean": 761.289,
+        "p95": 1571.0,
+        "max": 1709.0
+      },
+      "outstandingOutbox": {
+        "mean": 654.033,
+        "p95": 1447.0,
+        "max": 1547.0
+      }
+    },
+    "apiThroughCapture": {
+      "max_active": 5.0,
+      "max_pending": 27.0,
+      "max_acquire_seconds_max": 1.412646625,
+      "throttledPeriods": 0,
+      "gcPauses": 99,
+      "gcTotalMs": 5107.983,
+      "gcMaxMs": 1290.712
+    },
+    "highestTotalSql": [
+      {
+        "calls": 5242,
+        "meanMs": 42.503,
+        "maximumMs": 939.54,
+        "totalMs": 222800,
+        "prefix": "SELECT active_count FROM job_capacity WHERE user_id IS NULL FOR UPDATE"
+      },
+      {
+        "calls": 3459,
+        "meanMs": 0.686,
+        "maximumMs": 54.29,
+        "totalMs": 2371,
+        "prefix": "INSERT INTO jobs(user_id,type,priority,payload,timeout_seconds,max_attempts,state, scheduled_at,queued_at"
+      },
+      {
+        "calls": 1785,
+        "meanMs": 0.82,
+        "maximumMs": 17.31,
+        "totalMs": 1464,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), claimed AS ( UPDATE jobs SET state=$5,started_at"
+      },
+      {
+        "calls": 1783,
+        "meanMs": 0.673,
+        "maximumMs": 16.12,
+        "totalMs": 1200,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), closed AS ( UPDATE job_attempts SET outcome=$1, "
+      },
+      {
+        "calls": 1785,
+        "meanMs": 0.648,
+        "maximumMs": 27.2,
+        "totalMs": 1157,
+        "prefix": "SELECT dispatch_version,state,attempt_count < max_attempts FROM jobs WHERE id=$1 FOR UPDATE"
+      },
+      {
+        "calls": 1785,
+        "meanMs": 0.401,
+        "maximumMs": 220.52,
+        "totalMs": 715,
+        "prefix": "SELECT id FROM jobs WHERE id=$1 FOR UPDATE"
+      }
+    ]
+  },
+  "dist1": {
+    "driver": [
+      {
+        "label": "warm",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 2100,
+        "seconds": 10.499197291999996,
+        "missed": 1103,
+        "throttled": 0,
+        "status": {
+          "202": 997
+        },
+        "freshPerSecond": 94.95964046315021,
+        "errorFraction": 0,
+        "eventLoopMs": [
+          10.543103,
+          11.354111,
+          12.083199
+        ],
+        "acceptedMs": [
+          230.1022499999999,
+          867.4447089999994,
+          1525.3822919999984
+        ]
+      },
+      {
+        "label": "measure",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 4200,
+        "seconds": 20.110476917,
+        "missed": 593,
+        "throttled": 0,
+        "status": {
+          "202": 3607
+        },
+        "freshPerSecond": 179.3592471668781,
+        "errorFraction": 0,
+        "eventLoopMs": [
+          10.272767,
+          11.190271,
+          12.206079
+        ],
+        "acceptedMs": [
+          78.10433399999602,
+          363.5540830000027,
+          556.7179580000011
+        ]
+      }
+    ],
+    "dbDuringLoad": {
+      "capacityWaiters": {
+        "mean": 5.197,
+        "p95": 11.0,
+        "max": 14.0
+      },
+      "allLockWaiters": {
+        "mean": 5.369,
+        "p95": 11.0,
+        "max": 14.0
+      },
+      "apiNonIdle": {
+        "mean": 4.033,
+        "p95": 5.0,
+        "max": 5.0
+      },
+      "oldestApiTransactionMs": {
+        "mean": 80.541,
+        "p95": 277.0,
+        "max": 542.0
+      },
+      "activeJobs": {
+        "mean": 1438.549,
+        "p95": 2867.0,
+        "max": 2966.0
+      },
+      "outstandingOutbox": {
+        "mean": 1288.172,
+        "p95": 2700.0,
+        "max": 2803.0
+      }
+    },
+    "apiThroughCapture": {
+      "max_active": 5.0,
+      "max_pending": 27.0,
+      "max_acquire_seconds_max": 1.121576125,
+      "throttledPeriods": 0,
+      "gcPauses": 105,
+      "gcTotalMs": 6257.624,
+      "gcMaxMs": 1442.06
+    },
+    "highestTotalSql": [
+      {
+        "calls": 4604,
+        "meanMs": 20.463,
+        "maximumMs": 678.27,
+        "totalMs": 94214,
+        "prefix": "SELECT active_count FROM job_capacity WHERE user_id IS NULL OR user_id=$1 ORDER BY user_id NULLS FIRST FO"
+      },
+      {
+        "calls": 1600,
+        "meanMs": 40.39,
+        "maximumMs": 568.07,
+        "totalMs": 64624,
+        "prefix": "WITH released AS ( UPDATE job_capacity SET active_count=active_count-$2 WHERE user_id IS NULL RETURNING $"
+      },
+      {
+        "calls": 4336,
+        "meanMs": 0.768,
+        "maximumMs": 20.84,
+        "totalMs": 3328,
+        "prefix": "WITH previous AS MATERIALIZED ( SELECT id FROM jobs WHERE user_id=$1 AND idempotency_key=$2 ), reserved A"
+      },
+      {
+        "calls": 1600,
+        "meanMs": 0.908,
+        "maximumMs": 12.23,
+        "totalMs": 1453,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), claimed AS ( UPDATE jobs SET state=$5,started_at"
+      },
+      {
+        "calls": 1600,
+        "meanMs": 0.865,
+        "maximumMs": 55.92,
+        "totalMs": 1383,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), closed AS ( UPDATE job_attempts SET outcome=$1, "
+      },
+      {
+        "calls": 1600,
+        "meanMs": 0.766,
+        "maximumMs": 49.98,
+        "totalMs": 1225,
+        "prefix": "WITH locked_job AS MATERIALIZED ( SELECT id FROM jobs WHERE id=$1 FOR UPDATE ), locked_event AS MATERIALI"
+      }
+    ]
+  },
+  "dist2": {
+    "driver": [
+      {
+        "label": "warm",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 2100,
+        "seconds": 11.535962165999997,
+        "missed": 1456,
+        "throttled": 0,
+        "status": {
+          "202": 644
+        },
+        "freshPerSecond": 55.825425806099176,
+        "errorFraction": 0,
+        "eventLoopMs": [
+          10.723327,
+          11.272191,
+          11.788287
+        ],
+        "acceptedMs": [
+          73.88837500000227,
+          2191.8620420000007,
+          2874.573249999994
+        ]
+      },
+      {
+        "label": "measure",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 4200,
+        "seconds": 20.03446187500001,
+        "missed": 432,
+        "throttled": 0,
+        "status": {
+          "202": 3768
+        },
+        "freshPerSecond": 188.07592754472216,
+        "errorFraction": 0,
+        "eventLoopMs": [
+          10.248191,
+          11.223039,
+          14.393343
+        ],
+        "acceptedMs": [
+          26.56004199999734,
+          318.9910000000018,
+          590.8816660000011
+        ]
+      }
+    ],
+    "dbDuringLoad": {
+      "capacityWaiters": {
+        "mean": 6.563,
+        "p95": 15.0,
+        "max": 16.0
+      },
+      "allLockWaiters": {
+        "mean": 6.651,
+        "p95": 15.0,
+        "max": 16.0
+      },
+      "apiNonIdle": {
+        "mean": 3.444,
+        "p95": 5.0,
+        "max": 5.0
+      },
+      "oldestApiTransactionMs": {
+        "mean": 212.571,
+        "p95": 1000.0,
+        "max": 1897.0
+      },
+      "activeJobs": {
+        "mean": 692.23,
+        "p95": 1666.0,
+        "max": 1820.0
+      },
+      "outstandingOutbox": {
+        "mean": 518.317,
+        "p95": 1448.0,
+        "max": 1606.0
+      }
+    },
+    "apiThroughCapture": {
+      "max_active": 5.0,
+      "max_pending": 27.0,
+      "max_acquire_seconds_max": 2.585785584,
+      "throttledPeriods": 0,
+      "gcPauses": 74,
+      "gcTotalMs": 3513.242,
+      "gcMaxMs": 818.731
+    },
+    "highestTotalSql": [
+      {
+        "calls": 2634,
+        "meanMs": 45.723,
+        "maximumMs": 1984.16,
+        "totalMs": 120436,
+        "prefix": "WITH released AS ( UPDATE job_capacity SET active_count=active_count-$2 WHERE user_id IS NULL RETURNING $"
+      },
+      {
+        "calls": 4412,
+        "meanMs": 20.228,
+        "maximumMs": 1917.28,
+        "totalMs": 89247,
+        "prefix": "SELECT active_count FROM job_capacity WHERE user_id IS NULL OR user_id=$1 ORDER BY user_id NULLS FIRST FO"
+      },
+      {
+        "calls": 3780,
+        "meanMs": 0.583,
+        "maximumMs": 10.96,
+        "totalMs": 2202,
+        "prefix": "WITH previous AS MATERIALIZED ( SELECT id FROM jobs WHERE user_id=$1 AND idempotency_key=$2 ), reserved A"
+      },
+      {
+        "calls": 2634,
+        "meanMs": 0.661,
+        "maximumMs": 16.99,
+        "totalMs": 1741,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), claimed AS ( UPDATE jobs SET state=$5,started_at"
+      },
+      {
+        "calls": 2634,
+        "meanMs": 0.64,
+        "maximumMs": 26.26,
+        "totalMs": 1685,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), closed AS ( UPDATE job_attempts SET outcome=$1, "
+      },
+      {
+        "calls": 2634,
+        "meanMs": 0.478,
+        "maximumMs": 24.58,
+        "totalMs": 1259,
+        "prefix": "WITH locked_job AS MATERIALIZED ( SELECT id FROM jobs WHERE id=$1 FOR UPDATE ), locked_event AS MATERIALI"
+      }
+    ]
+  },
+  "full": {
+    "driver": [
+      {
+        "label": "warm",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 25200,
+        "seconds": 120.032819625,
+        "missed": 1271,
+        "throttled": 0,
+        "status": {
+          "202": 23929
+        },
+        "freshPerSecond": 199.35381068909052,
+        "errorFraction": 0,
+        "eventLoopMs": [
+          10.174463,
+          11.051007,
+          13.025279
+        ],
+        "acceptedMs": [
+          6.414457999999286,
+          172.47849999999744,
+          380.4959999999992
+        ]
+      },
+      {
+        "label": "measure",
+        "clients": 32,
+        "owners": 40,
+        "rate": 210,
+        "burst": false,
+        "count": 126000,
+        "seconds": 600,
+        "missed": 8781,
+        "throttled": 0,
+        "status": {
+          "202": 117219
+        },
+        "freshPerSecond": 195.365,
+        "errorFraction": 0,
+        "eventLoopMs": [
+          10.199039,
+          11.116543,
+          16.015359
+        ],
+        "acceptedMs": [
+          8.889958000043407,
+          224.26283299998613,
+          545.9541249999893
+        ]
+      }
+    ],
+    "dbDuringLoad": {
+      "capacityWaiters": {
+        "mean": 3.474,
+        "p95": 11.0,
+        "max": 16.0
+      },
+      "allLockWaiters": {
+        "mean": 3.612,
+        "p95": 11.0,
+        "max": 16.0
+      },
+      "apiNonIdle": {
+        "mean": 2.206,
+        "p95": 5.0,
+        "max": 5.0
+      },
+      "oldestApiTransactionMs": {
+        "mean": 48.457,
+        "p95": 199.0,
+        "max": 2340.0
+      },
+      "activeJobs": {
+        "mean": 352.885,
+        "p95": 867.0,
+        "max": 1323.0
+      },
+      "outstandingOutbox": {
+        "mean": 142.625,
+        "p95": 646.0,
+        "max": 1116.0
+      }
+    },
+    "apiThroughCapture": {
+      "max_active": 5.0,
+      "max_pending": 27.0,
+      "max_acquire_seconds_max": 2.728542835,
+      "throttledPeriods": 0,
+      "gcPauses": 1006,
+      "gcTotalMs": 10908.752,
+      "gcMaxMs": 340.245
+    },
+    "highestTotalSql": [
+      {
+        "calls": 141148,
+        "meanMs": 7.74,
+        "maximumMs": 2369.2,
+        "totalMs": 1092523,
+        "prefix": "WITH released AS ( UPDATE job_capacity SET active_count=active_count-$2 WHERE user_id IS NULL RETURNING $"
+      },
+      {
+        "calls": 141148,
+        "meanMs": 7.399,
+        "maximumMs": 2375.25,
+        "totalMs": 1044293,
+        "prefix": "SELECT active_count FROM job_capacity WHERE user_id IS NULL OR user_id=$1 ORDER BY user_id NULLS FIRST FO"
+      },
+      {
+        "calls": 138840,
+        "meanMs": 0.489,
+        "maximumMs": 145.06,
+        "totalMs": 67843,
+        "prefix": "WITH previous AS MATERIALIZED ( SELECT id FROM jobs WHERE user_id=$1 AND idempotency_key=$2 ), reserved A"
+      },
+      {
+        "calls": 141148,
+        "meanMs": 0.445,
+        "maximumMs": 159.52,
+        "totalMs": 62753,
+        "prefix": "WITH locked_job AS MATERIALIZED ( SELECT id FROM jobs WHERE id=$1 FOR UPDATE ), locked_event AS MATERIALI"
+      },
+      {
+        "calls": 141148,
+        "meanMs": 0.408,
+        "maximumMs": 72.35,
+        "totalMs": 57530,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), closed AS ( UPDATE job_attempts SET outcome=$1, "
+      },
+      {
+        "calls": 141148,
+        "meanMs": 0.387,
+        "maximumMs": 203.12,
+        "totalMs": 54610,
+        "prefix": "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t), claimed AS ( UPDATE jobs SET state=$5,started_at"
+      }
+    ],
+    "resources": {
+      "peakDockerSamples": {
+        "web-1": {
+          "cpuPercent": 14.85,
+          "MiB": 13.21
+        },
+        "api-1": {
+          "cpuPercent": 92.67,
+          "MiB": 275.5
+        },
+        "worker-2": {
+          "cpuPercent": 59.36,
+          "MiB": 252.4
+        },
+        "publisher-1": {
+          "cpuPercent": 57.12,
+          "MiB": 254.7
+        },
+        "scheduler-2": {
+          "cpuPercent": 20.06,
+          "MiB": 228.4
+        },
+        "worker-3": {
+          "cpuPercent": 39.26,
+          "MiB": 259.3
+        },
+        "scheduler-1": {
+          "cpuPercent": 18.73,
+          "MiB": 226.6
+        },
+        "worker-1": {
+          "cpuPercent": 75.07,
+          "MiB": 253.8
+        },
+        "recovery-1": {
+          "cpuPercent": 12.41,
+          "MiB": 228.2
+        },
+        "kafka-1": {
+          "cpuPercent": 214.81,
+          "MiB": 542.8
+        },
+        "postgres-1": {
+          "cpuPercent": 198.54,
+          "MiB": 308.0
+        }
+      },
+      "minAvailableKiB": 636112,
+      "peakCpuSomeAvg10": 28.13,
+      "peakApiHeapMiB": 67.25,
+      "guardPeaks": {
+        "active": 1323,
+        "maxOwner": 36,
+        "outbox": 1116
+      },
+      "blockedSamples": 0,
+      "peakQueued": 899,
+      "peakPublishedQueued": 39
+    },
+    "measurement": {
+      "committed": 117219,
+      "completed": 117219,
+      "executionPerSecond": 193.7829581901369,
+      "delayed": 23423,
+      "observed": 23423,
+      "visibleWithinSecond": 23402,
+      "visibilityUpperMs": [
+        305.684,
+        565.229,
+        672.488
+      ],
+      "promotionStampMs": [
+        231.04,
+        484.7997,
+        521.95384
+      ]
+    },
+    "afterDrainIncludingWarmup": {
+      "completed": 141148,
+      "completedAttempts": 141148,
+      "results": 141148,
+      "published": 141148,
+      "outstanding": 0,
+      "reservations": 0,
+      "attemptMismatches": 0,
+      "missingFinalPublications": 0
+    }
+  }
+}

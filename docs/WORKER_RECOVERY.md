@@ -9,11 +9,12 @@ Use Java 21, Docker Compose and the local environment file from the [development
 ~~~sh
 (cd backend && ./mvnw --batch-mode --no-transfer-progress clean verify)
 docker compose -f compose.yaml -f compose.workers.yaml config --quiet
-docker compose -f compose.yaml -f compose.workers.yaml up -d
+docker compose -f compose.yaml -f compose.workers.yaml build api web
+docker compose -f compose.yaml -f compose.workers.yaml up -d --no-build
 docker compose -f compose.yaml -f compose.workers.yaml ps
 ~~~
 
-The [overlay](../compose.workers.yaml) mounts the packaged JAR read-only into the same Java 21 runtime image for all roles. It starts one API, scheduler and publisher, three four-slot workers and two recovery scanners alongside PostgreSQL and Kafka. Only the API publishes an application port. Allow time for the JVMs to become ready. Check aggregate health and the authenticated [worker list](API.md#worker-monitoring). The base Compose file still supports running ALL_IN_ONE on the host.
+The [overlay](../compose.workers.yaml) uses a shared non-root Java 21 application image for all roles. It starts one API, scheduler and publisher, three four-slot workers and two recovery scanners alongside PostgreSQL and Kafka. The API and Nginx publish loopback ports. See [private deployment](DEPLOYMENT.md). Allow time for the JVMs to become ready. Check aggregate health and the authenticated [worker list](API.md#worker-monitoring). The base Compose file still supports running ALL_IN_ONE on the host.
 
 ~~~mermaid
 flowchart LR

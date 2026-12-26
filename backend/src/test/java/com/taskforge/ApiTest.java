@@ -219,6 +219,23 @@ class ApiTest extends PostgresTest {
     }
 
     @Test
+    void sameKeyContendsForTheLastSystemSlotWithoutDuplicateIntent() throws Exception {
+        submit(bob, null).expect(202);
+        submit(bob, null).expect(202);
+        var replies = race(8, () -> submit(alice, "last-slot"));
+        assertThat(replies).filteredOn(r -> r.status == 202).hasSize(1);
+        assertThat(replies).filteredOn(r -> r.status == 200).hasSize(7);
+        var id = replies.getFirst().body.get("id").asString();
+        submit(alice, "other").expect(429);
+        assertCapacity(3);
+        assertThat(db.queryForObject("SELECT count(*) FROM outbox_events", Integer.class)).isEqualTo(3);
+        action("/jobs/" + id + "/cancel", alice).expect(200);
+        assertThat(submit(alice, "last-slot").expect(200).get("state").asString()).isEqualTo("CANCELLED");
+        assertCapacity(2);
+        assertThat(db.queryForObject("SELECT count(*) FROM outbox_events", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
     void quotaAndCancellationRacesConserveSlots() throws Exception {
         var userRace = race(6, () -> submit(alice, null));
         assertThat(userRace).filteredOn(r -> r.status == 202).hasSize(2);

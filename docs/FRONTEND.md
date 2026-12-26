@@ -84,3 +84,7 @@ Implementation `743139c` passed [hosted backend verification](https://github.com
 - **Jobs remain queued** — Check the execution roles and dispatch pipeline. Acceptance precedes worker completion.
 - **Unexpected sign-in** — Reload and session expiry clear in-memory access. Check account status with an administrator.
 - **Missing jobs** — Check the workspace, filters, UTC boundaries and page offset. Owners cannot inspect other users' jobs through personal routes.
+
+### Packaged dashboard
+
+The [production build](../frontend/Dockerfile) uses npm ci and Vite, then serves the static bundle as UID 101. The [Nginx configuration](../frontend/nginx.conf) supports deep links, rejects management paths and proxies /api/v1/ to the Compose API. Follow [the deployment guide](DEPLOYMENT.md) to run the browser suite against this gateway with TF_UI_URL set to its loopback origin.

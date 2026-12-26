@@ -1,0 +1,251 @@
+{
+  "base": [
+    {
+      "label": "warm",
+      "clients": 32,
+      "owners": 40,
+      "rate": 210,
+      "burst": false,
+      "count": 1050,
+      "seconds": 5.196299000000002,
+      "missed": 55,
+      "status": {
+        "202": 995
+      },
+      "freshPerSecond": 191.48243778889542,
+      "errorFraction": 0,
+      "acceptedMs": [
+        34.92525000000023,
+        274.2435409999998,
+        366.8184590000019
+      ]
+    },
+    {
+      "label": "measure",
+      "clients": 32,
+      "owners": 40,
+      "rate": 210,
+      "burst": false,
+      "count": 10000,
+      "seconds": 47.852051542,
+      "missed": 838,
+      "status": {
+        "202": 9162
+      },
+      "freshPerSecond": 191.46514527090787,
+      "errorFraction": 0,
+      "acceptedMs": [
+        17.030041999998502,
+        275.7665410000045,
+        645.8596249999973
+      ]
+    }
+  ],
+  "optimized": [
+    {
+      "label": "warm",
+      "clients": 32,
+      "owners": 40,
+      "rate": 210,
+      "burst": false,
+      "count": 1050,
+      "seconds": 5.000440875000001,
+      "missed": 35,
+      "status": {
+        "202": 1015
+      },
+      "freshPerSecond": 202.98210205315144,
+      "errorFraction": 0,
+      "acceptedMs": [
+        6.971125000000029,
+        112.72479100000055,
+        417.2514169999995
+      ]
+    },
+    {
+      "label": "measure",
+      "clients": 32,
+      "owners": 40,
+      "rate": 210,
+      "burst": false,
+      "count": 10000,
+      "seconds": 47.620216416999995,
+      "missed": 0,
+      "status": {
+        "202": 10000
+      },
+      "freshPerSecond": 209.9948457275404,
+      "errorFraction": 0,
+      "acceptedMs": [
+        4.213124999994761,
+        26.209124999993946,
+        116.549208000004
+      ]
+    }
+  ],
+  "burst": [
+    {
+      "label": "measure",
+      "clients": 32,
+      "owners": 1,
+      "rate": 210,
+      "burst": true,
+      "count": 1200,
+      "seconds": 2.793733333,
+      "missed": 0,
+      "status": {
+        "202": 1043,
+        "429": 157
+      },
+      "freshPerSecond": 373.33556058480116,
+      "errorFraction": 0.13083333333333336,
+      "acceptedMs": [
+        68.26341700000012,
+        143.76675000000023,
+        187.10316699999998
+      ]
+    }
+  ],
+  "normal": [
+    {
+      "label": "warm",
+      "clients": 32,
+      "owners": 40,
+      "rate": 210,
+      "burst": false,
+      "count": 25200,
+      "seconds": 121.19880666600001,
+      "missed": 22269,
+      "throttled": 0,
+      "status": {
+        "202": 2839,
+        "503": 90,
+        "transport": 2
+      },
+      "freshPerSecond": 23.424323044893697,
+      "errorFraction": 0.03138860457181847,
+      "acceptedMs": [
+        604.8633330000157,
+        4074.8277910000033,
+        7779.9228340000045
+      ]
+    },
+    {
+      "label": "measure",
+      "clients": 32,
+      "owners": 40,
+      "rate": 210,
+      "burst": false,
+      "count": 126000,
+      "seconds": 600.295237292,
+      "missed": 64317,
+      "throttled": 4363,
+      "status": {
+        "202": 57200,
+        "503": 120
+      },
+      "freshPerSecond": 95.28644647929525,
+      "errorFraction": 0.002093510118632236,
+      "acceptedMs": [
+        101.38254199991934,
+        967.0409579999978,
+        2617.2985000000044
+      ]
+    }
+  ],
+  "scaling": [
+    {
+      "label": "measure",
+      "clients": 32,
+      "owners": 40,
+      "rate": 210,
+      "burst": true,
+      "count": 10000,
+      "seconds": 76.824941833,
+      "missed": 0,
+      "status": {
+        "202": 10000
+      },
+      "freshPerSecond": 130.16606015449688,
+      "errorFraction": 0,
+      "acceptedMs": [
+        171.50012499999866,
+        635.5535419999942,
+        1163.8257909999957
+      ],
+      "workers": 1,
+      "completedPerSecond": 99.87843496045657,
+      "efficiency": 1.0
+    },
+    {
+      "label": "measure",
+      "clients": 32,
+      "owners": 40,
+      "rate": 210,
+      "burst": true,
+      "count": 10000,
+      "seconds": 13.862447875,
+      "missed": 0,
+      "status": {
+        "202": 10000
+      },
+      "freshPerSecond": 721.3733166156269,
+      "errorFraction": 0,
+      "acceptedMs": [
+        36.62075000000186,
+        91.03479200000584,
+        181.00650000000314
+      ],
+      "workers": 2,
+      "completedPerSecond": 178.2576028783897,
+      "efficiency": 0.8923728277729054
+    },
+    {
+      "label": "measure",
+      "clients": 32,
+      "owners": 40,
+      "rate": 210,
+      "burst": true,
+      "count": 10000,
+      "seconds": 12.758021583999998,
+      "missed": 0,
+      "throttled": 0,
+      "status": {
+        "202": 10000
+      },
+      "freshPerSecond": 783.8205895921301,
+      "errorFraction": 0,
+      "acceptedMs": [
+        31.085125000005064,
+        92.55620900000213,
+        206.7540829999998
+      ],
+      "workers": 3,
+      "completedPerSecond": 285.32339266633284,
+      "efficiency": 0.9522355610908294
+    }
+  ],
+  "distributedDrain": {
+    "measuredCompleted": 57200,
+    "measuredCompletionsPerSecond": 81.01303342497201,
+    "delayed": 11417,
+    "visibleSamples": 11394,
+    "visibleByOneSecond": 10965,
+    "conservativeUpperMs": [
+      367.312,
+      894.252,
+      2260.746
+    ],
+    "totalJobsIncludingWarmup": 60041,
+    "completedAttempts": 60041,
+    "timedOutAttempts": 55,
+    "results": 60041,
+    "publishedEvents": 60096,
+    "active": 0,
+    "outstanding": 0
+  },
+  "recoveryUpperSeconds": {
+    "pause": 34.177266041,
+    "kill": 33.733502292
+  }
+}

@@ -61,6 +61,51 @@ class OutboxTest extends PostgresTest {
     }
 
     @Test
+    void lateReceiptCannotOverwriteNewerDispatchEvidence() {
+        var first = outbox.claim("NORMAL");
+        db.update("UPDATE jobs SET dispatch_version=dispatch_version+1 WHERE id=?", id);
+        var replacement = outbox.claim("NORMAL");
+        assertThat(outbox.published(replacement, 2, 200)).isTrue();
+        assertThat(outbox.published(first, 1, 100)).isTrue();
+        assertThat(outbox.published(first, 1, 101)).isFalse();
+        assertThat(db.queryForObject("SELECT published_offset FROM jobs", Long.class)).isEqualTo(200);
+        assertThat(db.queryForObject("SELECT count(*) FROM outbox_events WHERE status='PUBLISHED'",
+                Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void receiptRechecksExpiryAfterWaitingForTheEventLock() throws Exception {
+        var claim = outbox.claim("NORMAL");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor();
+             var connection = db.getDataSource().getConnection();
+             var statement = connection.createStatement()) {
+            connection.setAutoCommit(false);
+            statement.execute("SELECT id FROM outbox_events FOR UPDATE");
+            var pending = pool.submit(() -> outbox.published(claim, 1, 100));
+            try {
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                while (true) {
+                    try (var rows = statement.executeQuery("""
+                            SELECT EXISTS (SELECT FROM pg_stat_activity
+                                WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))
+                            """)) {
+                        rows.next();
+                        if (rows.getBoolean(1)) break;
+                    }
+                    assertThat(System.nanoTime()).isLessThan(end);
+                    Thread.sleep(10);
+                }
+                statement.executeUpdate("UPDATE outbox_events SET claim_until=clock_timestamp()-interval '1 second'");
+            } finally {
+                connection.commit();
+            }
+            assertThat(pending.get()).isFalse();
+            assertThat(db.queryForObject("SELECT status FROM outbox_events", String.class)).isEqualTo("CLAIMED");
+            assertThat(db.queryForObject("SELECT published_offset FROM jobs", Long.class)).isNull();
+        }
+    }
+
+    @Test
     void receiptAndEvidenceRollBackTogether() {
         var claim = outbox.claim("NORMAL");
         db.execute("ALTER TABLE jobs ADD CONSTRAINT block_ack CHECK (published_offset IS NULL)");

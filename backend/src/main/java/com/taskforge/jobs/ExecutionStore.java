@@ -153,13 +153,11 @@ class ExecutionStore {
         String outcome = failure == null ? "COMPLETED" : expiry ? failure.name() : "FAILED";
         String state = retry ? "RETRY_PENDING" : failure == null ? "COMPLETED" : "FAILED";
         if (!retry) {
-            jobs.lockSystem();
-            jobs.lockUser(o.owner);
             if (failure == null) {
                 sql.sql("INSERT INTO job_results(job_id,attempt_id,result) VALUES (?,?,CAST(? AS jsonb))")
                         .params(o.id, o.attemptId, result).update();
             }
-            jobs.changeCapacity(o.owner, -1);
+            jobs.releaseCapacity(o.owner);
         }
         // Job and attempt are locked. A late guard failure rolls back even provisional effects.
         var settled = sql.sql("""

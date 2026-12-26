@@ -147,3 +147,7 @@ A separate check injected a missing intent and a receipt behind a real committed
 ## Dispatch monitoring
 
 Use the [Phase 8 dashboard and drills](OBSERVABILITY.md) to compare retained group lag, unresolved outbox age, repairs and publication failures. The sampler uses its own Admin client. A failed sample cannot advance offsets or replace reconciliation evidence.
+
+### Deployment tuning
+
+The synchronous Kafka producer sets linger.ms to zero while retaining all acknowledgements and producer idempotence. When every execution slot is busy, paused polls are capped at 10 ms to notice slot release. The configured poll still applies when slots are available. See [ADR 020](ARCHITECTURE_DECISIONS.md#adr-020--package-once-and-preserve-the-dispatch-boundary) and the [operator guide](DEPLOYMENT.md).

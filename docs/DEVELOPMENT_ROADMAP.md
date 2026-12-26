@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1–9 complete. Verified overall completion is 95%.** Phase 10 has not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Implementation complete through Phase 10. Verified progress remains 95%.** The final review separates implemented scope from [acceptance evidence and open release gates](BENCHMARKS.md). Percentages below are cumulative targets.
 
 ## Progress and delivery rules
 
@@ -130,3 +130,5 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 - **Required tests** — Clean deployment, full regression and fault matrix, security review, EXPLAIN ANALYZE, k6 sustained load, at least 10,000 logical jobs and one-, two- and three-worker comparison.
 - **Acceptance** — Meet the blueprint's zero-violation criteria and measured targets for submissions, latency, scheduling and recovery within quotas. Record misses and leave verification pending until resolved.
 - **Documentation updates** — Publish measured results with environment, methodology, scaling efficiency, limitations, deployment and recovery instructions.
+
+**Final review.** Both [deployment topologies](DEPLOYMENT.md) started locally. Backend, frontend and browser suites passed. Scheduling and the measured worker kill met their timing limits. The sustained rerun missed throughput (195.37/s against 200/s) and API P95 (224.26 ms against 100 ms). High and critical image findings block release. The [remaining fault scenarios](BENCHMARKS.md#remaining-acceptance-work) and [hosted checks](https://github.com/manglam516/TaskForge/actions) remain release gates. Full acceptance has not been awarded.

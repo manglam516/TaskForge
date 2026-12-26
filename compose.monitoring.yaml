@@ -1,4 +1,5 @@
 x-monitor: &monitor
+  HEALTH_PORT: "9091"
   SPRING_PROFILES_ACTIVE: dev,monitoring
   TASKFORGE_METRICS_ADDRESS: 0.0.0.0
 
@@ -14,11 +15,17 @@ services:
   recovery:
     environment: *monitor
   prometheus:
-    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    mem_limit: 256m
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     volumes:
+      - prometheus-data:/prometheus
       - ./monitoring/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
   grafana:
-    image: grafana/grafana:13.3.4-distroless
+    restart: unless-stopped
+    mem_limit: 320m
+    build: ./deployment/grafana
+    image: ${COMPOSE_PROJECT_NAME}-grafana:local
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     environment:
@@ -28,6 +35,11 @@ services:
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
     volumes:
+      - grafana-data:/var/lib/grafana
       - ./monitoring/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./monitoring/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./monitoring/dashboards:/var/lib/grafana/dashboards:ro
+
+volumes:
+  prometheus-data:
+  grafana-data:

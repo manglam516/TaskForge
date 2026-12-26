@@ -40,19 +40,26 @@ public class Outbox {
         var event = claim.event();
         // Match reconciliation's job-first lock order before checking token expiry.
         long id = Long.parseLong(event.jobId());
-        db.queryForObject("SELECT id FROM jobs WHERE id=? FOR UPDATE", Long.class, id);
-        if (!lockClaim(claim)) return false;
-        int changed = db.update("""
-                UPDATE outbox_events SET status='PUBLISHED',published_at=clock_timestamp(),last_error_code=NULL,
-                    claim_token=NULL,claim_owner=NULL,claim_until=NULL
-                WHERE id=? AND status='CLAIMED' AND claim_token=? AND claim_until>clock_timestamp()
-                """, event.eventId(), claim.token());
-        if (changed == 0) return false;
-        db.update("""
-                UPDATE jobs SET published_partition=?,published_offset=?,published_at=clock_timestamp()
-                WHERE id=? AND dispatch_version=?
-                """, partition, offset, id, event.dispatchVersion());
-        return true;
+        // Materialized dependencies force job -> event -> live deadline check. A late
+        // receipt may close an old event, but must never overwrite a new generation.
+        return Boolean.TRUE.equals(db.queryForObject("""
+                WITH locked_job AS MATERIALIZED (
+                    SELECT id FROM jobs WHERE id=? FOR UPDATE
+                ), locked_event AS MATERIALIZED (
+                    SELECT e.id,e.claim_until FROM outbox_events e
+                    WHERE e.id=? AND e.status='CLAIMED' AND e.claim_token=?
+                      AND e.job_id=(SELECT id FROM locked_job) FOR UPDATE
+                ), receipt AS (
+                    UPDATE outbox_events e SET status='PUBLISHED',published_at=clock_timestamp(),
+                        last_error_code=NULL,claim_token=NULL,claim_owner=NULL,claim_until=NULL
+                    FROM locked_event l WHERE e.id=l.id AND l.claim_until>clock_timestamp()
+                    RETURNING e.job_id,e.dispatch_version,e.published_at
+                ), evidence AS (
+                    UPDATE jobs j SET published_partition=?,published_offset=?,published_at=r.published_at
+                    FROM receipt r WHERE j.id=r.job_id AND j.dispatch_version=r.dispatch_version
+                )
+                SELECT EXISTS (SELECT FROM receipt)
+                """, Boolean.class, id, event.eventId(), claim.token(), partition, offset));
     }
 
     // Re-evaluate the deadline after any row-lock wait, even when a locker made no changes.

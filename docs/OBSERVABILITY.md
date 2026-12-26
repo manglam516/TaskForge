@@ -44,14 +44,15 @@ taskforge_monitor() {
   docker compose -p taskforge8lab -f compose.yaml -f compose.workers.yaml -f compose.monitoring.yaml "$@"
 }
 taskforge_monitor config --quiet
-taskforge_monitor up -d
+taskforge_monitor build api web grafana
+taskforge_monitor up -d --no-build
 taskforge_monitor exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
 taskforge_monitor exec -T prometheus promtool query instant http://localhost:9090 up
 ```
 
 Use `up -d --scale worker=1 --scale recovery=1` on a small Docker VM. Allow time for JVM startup and two scrape cycles. Expect eight role targets by default or five when reduced. Visit [Grafana](http://127.0.0.1:3000) as admin with the generated password. Change GRAFANA_PORT if needed. Look under Dashboards for TaskForge · Dispatch and recovery and TaskForge · Throughput and resources.
 
-The optional monitoring profile moves aggregate health and /actuator/prometheus to TASKFORGE_METRICS_ADDRESS (loopback by default) and TASKFORGE_METRICS_PORT (9091). The port must differ from the application port. The overlay binds the management listener to all container interfaces on the isolated network. Never publish it or Prometheus. Both rely on network isolation. Only trusted services belong on this network. The normal profile exposes aggregate health alone. Grafana binds to host loopback and requires GRAFANA_ADMIN_PASSWORD. Monitoring storage is disposable. Recreate dashboards from [provisioning](../monitoring/provisioning) and [JSON](../monitoring/dashboards).
+The optional monitoring profile moves aggregate health and /actuator/prometheus to TASKFORGE_METRICS_ADDRESS (loopback by default) and TASKFORGE_METRICS_PORT (9091). The port must differ from the application port. The overlay binds the management listener to all container interfaces on the isolated network. Never publish it or Prometheus. Both rely on network isolation. Only trusted services belong on this network. The normal profile exposes aggregate health alone. Grafana binds to host loopback and requires GRAFANA_ADMIN_PASSWORD. Prometheus and Grafana use named volumes. An existing Grafana volume retains its initial credentials. Recreate dashboards from [provisioning](../monitoring/provisioning) and [JSON](../monitoring/dashboards).
 
 ## Reading signals
 
@@ -110,3 +111,11 @@ The Java 21 suite includes known UTC boundaries, empty scopes, duplicate deliver
 A job completed with both monitoring services absent. Pausing the owning worker past lease expiry produced one abandonment and one stale rejection. The new attempt completed. Four pending events accumulated during a Kafka outage and survived a PostgreSQL restart. One client timed out during reconnection. Repeating all four keys returned the same IDs. Both worker counters reset on restart. The final 13 jobs comprised ten completions, two deliberate failures including a replay and one cancellation. Ten results remained with zero active reservations and zero unresolved events. Both dashboards rendered in Chrome and all 26 queries ran through Grafana. This exercise measures correctness only.
 
 Trivy identified upstream high-severity findings in the original monitoring images. The overlay uses Prometheus v3.17.0 and Grafana 13.3.4-distroless for security fixes and disables automatic plugin preinstallation. The slim variant lacked the Prometheus data source. The local ARM64 image scans still reported five distinct high-severity advisories for Prometheus and seven for Grafana in bundled Go components. No critical findings appeared. Keep management traffic isolated, restrict access to Grafana, and rescan replacement images and the deployment architecture before wider use. Scanner matches alone do not establish reachability.
+
+## Phase 10 review
+
+The initial [rescan](BENCHMARKS.md#initial-security-release-gate) retains the five Prometheus and seven Grafana high-severity findings as open release gates. The images are pinned by multi-platform digest. Prometheus and Grafana share Go advisories CVE-2026-97044, 97048, 97049, 97050 and 97053. Grafana also reported CVE-2026-21728 and CVE-2026-28377. Restrict access and rescan a fixed release before wider use.
+
+![Grafana during the isolated outage drill](grafana-runtime.png)
+
+The [remediation review](BENCHMARKS.md#remediation-security-review) supersedes the initial image counts. The minimal Grafana build includes the Prometheus plugin. The five shared Go findings remain open.

@@ -30,6 +30,8 @@ class Broker {
         this.mapper = mapper;
         producers = new DefaultKafkaProducerFactory<>(Map.of(
                 "bootstrap.servers", settings.brokers(), "acks", "all", "enable.idempotence", true,
+                // Publication waits for each receipt, so there is no next send to batch.
+                "linger.ms", 0,
                 "max.block.ms", 2000, "request.timeout.ms", 2000, "delivery.timeout.ms", 5000,
                 "key.serializer", StringSerializer.class, "value.serializer", ByteArraySerializer.class));
         template = new KafkaTemplate<>(producers);

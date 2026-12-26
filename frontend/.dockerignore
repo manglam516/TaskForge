@@ -1,0 +1,12 @@
+*
+!package*.json
+!src/**
+!tsconfig.json
+!vite.config.ts
+!index.html
+!nginx.conf
+**/.env*
+**/*.pem
+**/*.key
+**/application*.local.*
+**/application-local.*
