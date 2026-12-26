@@ -63,7 +63,7 @@ public class Problems {
         String correlation = UUID.randomUUID().toString();
         response.setHeader("X-Correlation-ID", correlation);
         if (p.status >= 500) {
-            LOG.error("Request failed code={} correlationId={}", p.code, correlation);
+            LOG.atError().addKeyValue("correlationId", correlation).addKeyValue("code", p.code).log("Request failed");
         }
         ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.valueOf(p.status), p.getMessage());
         body.setType(URI.create("urn:taskforge:problem:" + p.code.toLowerCase(Locale.ROOT).replace('_', '-')));

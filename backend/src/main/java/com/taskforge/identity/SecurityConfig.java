@@ -69,6 +69,21 @@ class SecurityConfig {
     }
 
     @Bean
+    @org.springframework.core.annotation.Order(1)
+    SecurityFilterChain monitoring(HttpSecurity http, Environment environment) throws Exception {
+        int port = environment.getProperty("management.server.port", Integer.class, -1);
+        if (environment.matchesProfiles("monitoring") && (port < 1 || port > 65535
+                || port == environment.getProperty("server.port", Integer.class, 8080))) {
+            throw new IllegalStateException("Monitoring requires a distinct private port");
+        }
+        return http.securityMatcher("/actuator/prometheus")
+                .authorizeHttpRequests(auth -> auth.anyRequest().access((authentication, context) ->
+                        new org.springframework.security.authorization.AuthorizationDecision(
+                                environment.matchesProfiles("monitoring") && context.getRequest().getLocalPort() == port)))
+                .build();
+    }
+
+    @Bean
     SecurityFilterChain security(HttpSecurity http, Problems problems, Accounts accounts,
                                  RuntimeProperties runtime) throws Exception {
         if (!runtime.servesApi()) {

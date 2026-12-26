@@ -2,7 +2,9 @@ package com.taskforge.dispatch;
 
 import java.util.concurrent.*;
 
+import com.taskforge.api.JobLog;
 import com.taskforge.config.RuntimeProperties;
+import io.micrometer.core.instrument.Metrics;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -65,11 +67,15 @@ class Publisher {
         } catch (InterruptedException e) {
             throw e; // Leave uncertain ownership to claim expiry.
         } catch (Exception e) {
+            Metrics.counter("taskforge.publish.failures").increment();
+            JobLog.event(Long.parseLong(event.jobId()), "publication failed");
             outbox.failed(claim);
             provisioned = false;
             throw e;
         }
-        outbox.published(claim, receipt.partition(), receipt.offset());
+        if (outbox.published(claim, receipt.partition(), receipt.offset())) {
+            JobLog.event(Long.parseLong(event.jobId()), "published");
+        }
     }
 
     @PreDestroy

@@ -1,8 +1,13 @@
 package com.taskforge.jobs;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.taskforge.api.JobLog;
+import com.taskforge.config.Telemetry;
+import io.micrometer.core.instrument.Metrics;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -84,21 +89,28 @@ class ExecutionStore {
                 SELECT id FROM jobs WHERE id=? AND state='RUNNING' AND worker_id=?
                   AND ownership_version=? AND attempt_count=? FOR UPDATE
                 """).params(c.id, worker, c.version, c.number).query(Long.class).optional();
-        if (locked.isEmpty()) return false;
-        return sql.sql("""
+        if (locked.isEmpty()) return stale();
+        int changed = sql.sql("""
                 WITH stamp AS MATERIALIZED (SELECT clock_timestamp() t)
                 UPDATE jobs SET lease_until=least(deadline_at,t+?*interval '1 second')
                 FROM stamp WHERE id=? AND worker_id=? AND state='RUNNING' AND ownership_version=?
                     AND attempt_count=? AND lease_until>t AND deadline_at>t
-                """).params(settings.leaseSeconds(), c.id, worker, c.version, c.number).update() == 1;
+                """).params(settings.leaseSeconds(), c.id, worker, c.version, c.number).update();
+        if (changed == 0) return stale();
+        return true;
+    }
+
+    private boolean stale() {
+        Metrics.counter("taskforge.stale.writes").increment();
+        return false;
     }
 
     private record Ownership(long id, long owner, UUID worker, long version, int number, int maxAttempts,
-                             long attemptId, boolean deadlineFirst) {}
+                             long attemptId, boolean deadlineFirst, Instant started, Instant lease, String type) {}
 
     private static final String OPEN = """
             SELECT j.id,j.user_id,j.worker_id,j.ownership_version,j.attempt_count,j.max_attempts,a.id,
-                   j.deadline_at=j.lease_until
+                   j.deadline_at=j.lease_until,j.started_at,j.lease_until,j.type
             FROM jobs j JOIN job_attempts a ON a.job_id=j.id AND a.attempt_number=j.attempt_count
                 AND a.ownership_version=j.ownership_version AND a.worker_id=j.worker_id
             WHERE j.state='RUNNING' AND a.outcome='RUNNING'
@@ -106,7 +118,8 @@ class ExecutionStore {
 
     private static final RowMapper<Ownership> OWNERSHIP = (r, i) ->
             new Ownership(r.getLong(1), r.getLong(2), r.getObject(3, UUID.class), r.getLong(4),
-                    r.getInt(5), r.getInt(6), r.getLong(7), r.getBoolean(8));
+                    r.getInt(5), r.getInt(6), r.getLong(7), r.getBoolean(8), r.getTimestamp(9).toInstant(),
+                    r.getTimestamp(10).toInstant(), r.getString(11));
 
     @Transactional(timeout = 5)
     public boolean finish(Claim c, String result, Failure failure) {
@@ -115,7 +128,7 @@ class ExecutionStore {
                 AND j.id=? AND j.user_id=? AND j.worker_id=? AND j.ownership_version=? AND j.attempt_count=?
                 FOR UPDATE OF j,a
                 """).params(c.id, c.owner, worker, c.version, c.number).query(OWNERSHIP).optional();
-        if (current.isEmpty()) return false;
+        if (current.isEmpty()) return stale();
         var ownership = current.get();
         if (failure == Failure.TIMED_OUT && !ownership.deadlineFirst) return false;
         settle(ownership, result, failure);
@@ -165,6 +178,19 @@ class ExecutionStore {
                 """).params(outcome, failure == null ? null : failure.name(), failure == null ? null : failure.summary,
                 o.attemptId, state, retry, retry, retry ? RetryPolicy.delayMillis(o.number) : 0L,
                 o.id, o.worker, o.version, o.number, expiry, expiry).update();
-        if (changed != 1) throw new Expired();
+        if (changed != 1) {
+            stale();
+            throw new Expired();
+        }
+        Telemetry.committed(() -> {
+            JobLog.event(o.id, outcome);
+            var now = Instant.now();
+            Metrics.timer("taskforge.execution", "outcome", outcome, "handler", o.type)
+                    .record(Duration.between(o.started, now));
+            if (retry) Metrics.counter("taskforge.retry").increment();
+            if (failure == Failure.ABANDONED) {
+                Metrics.timer("taskforge.recovery").record(Duration.between(o.lease, now));
+            }
+        });
     }
 }

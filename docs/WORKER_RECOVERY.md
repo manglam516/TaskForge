@@ -152,3 +152,7 @@ Times after the UTC baseline are seconds from the PostgreSQL sample immediately 
 The old 45-second Kafka session could delay reassignment after the five-second retry backoff. The [15-second consumer session](MESSAGING.md) lets group recovery overlap the execution lease. This change leaves execution heartbeats, lease checks and the retry policy intact. These few runs measure specific failures under light load and establish no percentile guarantee.
 
 A further 34-second database stop exceeded the lease. After restart the same process reclaimed the job under a new fence and completed attempt two. Across all four final drills the database contained four results, four abandoned attempts and zero active reservations at both quota levels.
+
+## Monitoring overlay
+
+The [operations guide](OBSERVABILITY.md) covers private scraping, stale ownership counters, worker heartbeats and slot pressure. Compare recovery timer samples with the durable attempt timeline. The timer starts at lease expiry, while the independent crash measurement starts at termination.

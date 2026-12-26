@@ -21,7 +21,12 @@ class WorkerLifecycle {
             Thread.ofPlatform().daemon().name("heartbeat-", 0).factory());
     private boolean registered;
 
-    WorkerLifecycle(WorkerRegistry registry, ExecutionEngine engine, WorkerSettings settings, RuntimeProperties runtime) {
+    WorkerLifecycle(WorkerRegistry registry, ExecutionEngine engine, WorkerSettings settings, RuntimeProperties runtime,
+                    ExecutionSettings execution, io.micrometer.core.instrument.MeterRegistry metrics) {
+        if (runtime.role() == RuntimeProperties.Role.WORKER || runtime.role() == RuntimeProperties.Role.ALL_IN_ONE) {
+            metrics.gauge("taskforge.slots.busy", engine, ExecutionEngine::activeSlots);
+            metrics.gauge("taskforge.slots.capacity", execution, ExecutionSettings::threads);
+        }
         this.registry = registry;
         this.engine = engine;
         this.settings = settings;

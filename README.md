@@ -86,7 +86,11 @@ The [GitHub Actions workflow](.github/workflows/backend.yml) runs the same build
 
 See [ADR 013](docs/ARCHITECTURE_DECISIONS.md#adr-013--phase-2-version-baseline) for pinned versions and trade-offs.
 
-## Planned capabilities beyond Phase 7
+## Phase 8 local implementation
+
+[Fault tolerance, analytics and observability](docs/OBSERVABILITY.md) adds four scoped analytics endpoints, structured job logs and an optional private monitoring overlay. Build the Java 21 JAR before starting the overlay. The guide covers Grafana credentials, failure drills and replay. Independent verification is pending. The cumulative target is 85%.
+
+## Planned capabilities beyond Phase 8
 
 - Expose the existing APIs through a React dashboard.
 - Give owners private job and schedule views and administrators system-wide management and monitoring.

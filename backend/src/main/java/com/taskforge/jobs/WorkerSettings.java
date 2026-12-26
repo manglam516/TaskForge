@@ -7,7 +7,7 @@ import org.springframework.validation.annotation.Validated;
 
 @Validated
 @ConfigurationProperties("taskforge.worker")
-record WorkerSettings(
+public record WorkerSettings(
         @DefaultValue("taskforge") @Pattern(regexp="[a-zA-Z0-9_.-]{1,128}") String name,
         @DefaultValue("10") @Min(1) @Max(300) int heartbeatSeconds,
         @DefaultValue("30") @Min(2) @Max(900) int leaseSeconds,

@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.util.concurrent.*;
 
 import com.taskforge.config.RuntimeProperties;
+import com.taskforge.config.Telemetry;
+import io.micrometer.core.instrument.Metrics;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -57,25 +59,31 @@ class Scheduler {
     }
 
     private void promote() {
-        db.update("""
+        db.query("""
                 WITH due AS (
-                    SELECT id FROM jobs WHERE state='SCHEDULED' AND scheduled_at <= statement_timestamp()
+                    SELECT id,scheduled_at due_at FROM jobs WHERE state='SCHEDULED' AND scheduled_at <= statement_timestamp()
                     ORDER BY scheduled_at,id LIMIT ? FOR UPDATE SKIP LOCKED
                 )
                 UPDATE jobs j SET state='QUEUED', queued_at=statement_timestamp()
                 FROM due WHERE j.id=due.id AND j.state='SCHEDULED'
-                """, settings.batchSize());
+                RETURNING extract(epoch FROM j.queued_at-due.due_at)*1000000
+                """, (org.springframework.jdbc.core.RowCallbackHandler) row ->
+                Metrics.timer("taskforge.schedule.delay").record(row.getLong(1), TimeUnit.MICROSECONDS),
+                settings.batchSize());
     }
 
     private void promoteRetries() {
-        db.update("""
+        db.query("""
                 WITH due AS (
-                    SELECT id FROM jobs WHERE state='RETRY_PENDING' AND retry_at<=statement_timestamp()
+                    SELECT id,retry_at due_at FROM jobs WHERE state='RETRY_PENDING' AND retry_at<=statement_timestamp()
                     ORDER BY retry_at,id LIMIT ? FOR UPDATE SKIP LOCKED
                 )
                 UPDATE jobs j SET state='QUEUED',queued_at=statement_timestamp(),retry_at=NULL
                 FROM due WHERE j.id=due.id AND j.state='RETRY_PENDING'
-                """, settings.batchSize());
+                RETURNING extract(epoch FROM j.queued_at-due.due_at)*1000000
+                """, (org.springframework.jdbc.core.RowCallbackHandler) row ->
+                Metrics.timer("taskforge.schedule.delay").record(row.getLong(1), TimeUnit.MICROSECONDS),
+                settings.batchSize());
     }
 
     private record Due(long id, long owner, String cron, String zone, Instant fire, Instant now) {}
@@ -89,6 +97,8 @@ class Scheduler {
                 r.getTimestamp(5).toInstant(), r.getTimestamp(6).toInstant()));
         if (rows.isEmpty()) return false;
         var due = rows.getFirst();
+        Telemetry.committed(() -> Metrics.timer("taskforge.cron.delay")
+                .record(java.time.Duration.between(due.fire(), due.now())));
         // A fresh statement sees any child committed by the previous schedule lock holder.
         boolean active = db.queryForObject("""
                 SELECT EXISTS (SELECT FROM jobs WHERE schedule_id=?
@@ -118,6 +128,7 @@ class Scheduler {
     }
 
     private void event(Due due, String kind, String reason, Instant end) {
+        Telemetry.committed(() -> Metrics.counter("taskforge.schedule.events", "kind", kind).increment());
         db.update("""
                 INSERT INTO schedule_events(schedule_id,kind,reason,occurrence_at,range_end)
                 VALUES (?,?,?,?,?)

@@ -529,4 +529,85 @@ class ApiTest extends PostgresTest {
         }
         request("POST", path, alice, body, null).expect(429);
     }
+
+    @Test
+    void analyticsScopesHistoryAndValidatesWindows() throws Exception {
+        submit(alice, "sensitive-key").expect(202);
+        submit(bob, null).expect(202);
+        get("/admin/analytics", alice).expect(403);
+        get("/analytics/overview", null).expect(401);
+        for (String path : List.of("overview", "timeseries", "job-types")) {
+            var rows = get("/analytics/" + path + "?userId=1", alice).expect(200);
+            assertThat(rows.get(0).get("count").asInt()).isOne();
+            assertThat(rows.toString()).doesNotContain("userId", "payload", "sensitive-key");
+        }
+        var all = get("/admin/analytics", admin).expect(200);
+        assertThat(all.get("overview").get(0).get("count").asInt()).isEqualTo(2);
+        assertThat(all.get("timeseries").get(0).get("count").asInt()).isEqualTo(2);
+        db.update("UPDATE jobs SET created_at='2025-01-01T00:00:00Z'");
+        String range = "?from=2025-01-01T00:00:00Z&to=2025-01-02T00:00:00Z";
+        assertThat(get("/analytics/timeseries" + range + "&bucket=HOUR", alice).expect(200).size()).isOne();
+        assertThat(get("/analytics/overview?to=2025-01-01T00:00:00Z", alice).expect(200).size()).isZero();
+        get("/analytics/timeseries?bucket=SECOND", alice).expect(400);
+        get("/analytics/overview?from=bad", alice).expect(400);
+        get("/admin/analytics" + range.replace("01-02", "05-02"), admin).expect(400);
+        db.update("UPDATE users SET status='DISABLED' WHERE id=?", Long.parseLong(aliceId));
+        get("/analytics/overview", alice).expect(403);
+    }
+
+    @Test
+    void jobLogsContainOnlyServerCorrelationAndStage() throws Exception {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(com.taskforge.api.JobLog.class);
+        var capture = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        capture.start();
+        logger.addAppender(capture);
+        try {
+            var id = submit(alice, "private-submission-key").expect(202).get("id").asString();
+            submit(alice, "private-submission-key").expect(200);
+            assertThat(capture.list).hasSize(1);
+            var event = capture.list.getFirst();
+            assertThat(event.getFormattedMessage()).isEqualTo("accepted");
+            assertThat(event.getKeyValuePairs()).hasSize(1);
+            var correlation = event.getKeyValuePairs().getFirst();
+            assertThat(correlation.key).isEqualTo("correlationId");
+            assertThat(correlation.value).isEqualTo("job-" + id);
+        } finally {
+            logger.detachAppender(capture);
+            capture.stop();
+        }
+    }
+
+    @Test
+    void countsJobsOnceAcrossAttemptsAndHalfOpenUtcBuckets() throws Exception {
+        String window = "?from=2026-01-01T00:00:00Z&to=2026-01-01T02:00:00Z";
+        db.update("""
+                INSERT INTO jobs(user_id,type,priority,state,payload,created_at,finished_at,attempt_count,max_attempts,timeout_seconds)
+                SELECT ?,kind,'NORMAL',state,'{}',created,created+interval '10 seconds',attempts,3,30
+                FROM (VALUES
+                  ('COMPLETED','DEMO_TASK',timestamptz '2026-01-01 01:00:00+01',2),
+                  ('CANCELLED','NOTIFICATION',timestamptz '2026-01-01 00:59:59.999999Z',0),
+                  ('FAILED','DEMO_TASK',timestamptz '2026-01-01 01:00:00Z',3),
+                  ('FAILED','DEMO_TASK',timestamptz '2026-01-01 02:00:00Z',1)
+                ) AS sample(state,kind,created,attempts)
+                """, Long.parseLong(aliceId));
+        for (String route : List.of("overview", "job-types", "timeseries")) {
+            String path = "/analytics/" + route + window;
+            get(path, null).expect(401);
+            assertThat(get(path, bob).expect(200).size()).isZero();
+            assertThat(get(path, admin).expect(200).size()).isZero();
+        }
+        assertThat(get("/analytics/overview" + window, alice).expect(200)).isEqualTo(mapper.readTree("""
+                [{"state":"CANCELLED","count":1},{"state":"COMPLETED","count":1},{"state":"FAILED","count":1}]
+                """));
+        assertThat(get("/analytics/job-types" + window, alice).expect(200)).isEqualTo(mapper.readTree("""
+                [{"type":"DEMO_TASK","count":2},{"type":"NOTIFICATION","count":1}]
+                """));
+        var series = get("/analytics/timeseries" + window + "&bucket=HOUR", alice).expect(200);
+        assertThat(series.size()).isEqualTo(2);
+        assertThat(series.get(0).get("count").asInt()).isEqualTo(2);
+        assertThat(series.get(1).get("count").asInt()).isOne();
+        assertThat(Instant.parse(series.get(1).get("bucket").asString())).isEqualTo(Instant.parse("2026-01-01T01:00:00Z"));
+        assertThat(get("/admin/analytics" + window + "&bucket=HOUR", admin).expect(200).get("timeseries"))
+                .isEqualTo(series);
+    }
 }

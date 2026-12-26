@@ -1,0 +1,6 @@
+management:
+  server:
+    port: ${TASKFORGE_METRICS_PORT:9091}
+    address: ${TASKFORGE_METRICS_ADDRESS:127.0.0.1}
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.prometheus.access: read-only

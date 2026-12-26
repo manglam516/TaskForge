@@ -75,3 +75,7 @@ Polling trades database traffic for restart safety and simple coordination. Skip
 ## Verification scope
 
 The PostgreSQL suite checks row locking, termination of a lock holder, transaction rollback and application restart. Boundary tests distinguish one microsecond below, exactly at and one microsecond above the five-second threshold. A packaged smoke test used two scheduler JVMs, a separate API and a worker. One scheduler was killed after commit and the peer continued processing. These functional checks do not measure sustained throughput, production jitter, failover latency or the P95 delay target.
+
+## Operational signals
+
+The [runtime dashboard](OBSERVABILITY.md) separates one-shot and retry promotion delay from cron delay. Check skipped, deferred and coalesced decisions against schedule_events. A single coalesced range can represent multiple missed fires.

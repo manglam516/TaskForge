@@ -1,6 +1,6 @@
 # TaskForge development roadmap
 
-**Phases 1–7 complete. Verified overall completion is 75%.** Phases 8–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
+**Phases 1–7 complete. Verified overall completion is 75%.** Phase 8 is implemented locally pending independent verification. Phases 9–10 have not started. See [backend workflow runs](https://github.com/manglam516/TaskForge/actions/workflows/backend.yml) for commit-specific CI results. Sustained-load targets remain unmeasured. Percentages below are cumulative targets awarded only after verification.
 
 ## Progress and delivery rules
 
@@ -106,6 +106,8 @@ Verify handler execution bounds and polling fairness in Phase 4, retry jitter wi
 - **Required tests** — PostgreSQL and broker outage recovery, restarts, stranded dispatch, replay, retention safety, analytics isolation, redaction and bounded metric labels.
 - **Acceptance** — Accepted work remains accounted for after recovery. Dashboards expose lag, backlog, slot pressure and stale writes. Unresolved events survive cleanup.
 - **Documentation updates** — Add metric definitions, failure drills and retention limitations.
+
+**Implementation checkpoint** — [Phase 8 operations](OBSERVABILITY.md) covers the analytics contracts, monitoring deployment and recovery checks. Independent verification remains pending. Verified progress stays at 75%.
 
 ## Phase 9 — Frontend Dashboard (95%)
 

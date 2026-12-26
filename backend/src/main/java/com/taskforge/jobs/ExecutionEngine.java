@@ -2,6 +2,7 @@ package com.taskforge.jobs;
 
 import java.util.concurrent.*;
 
+import com.taskforge.api.JobLog;
 import com.taskforge.dispatch.DispatchTarget;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -45,12 +46,13 @@ class ExecutionEngine implements DispatchTarget {
         try {
             var claim = store.claim(jobId, version);
             if (claim.isEmpty()) return Outcome.RESOLVED;
+            JobLog.event(jobId, "claimed");
             workers.execute(() -> {
                 try {
                     execute(claim.get());
                 } catch (RuntimeException failure) {
-                    LoggerFactory.getLogger(getClass()).error("Execution transaction failed ({})",
-                            failure.getClass().getSimpleName());
+                    LoggerFactory.getLogger(getClass()).atError().addKeyValue("correlationId", "job-" + jobId)
+                            .log("Execution transaction failed ({})", failure.getClass().getSimpleName());
                 } finally {
                     slots.release();
                 }

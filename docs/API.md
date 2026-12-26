@@ -1,6 +1,10 @@
-# TaskForge HTTP API — Phase 7
+# TaskForge HTTP API — Phase 8
 
 Start the [backend and database](../README.md#run-the-development-foundation). The development base URL is `http://127.0.0.1:8080/api/v1`. Send JSON with `Content-Type: application/json`. Resource IDs are decimal strings. Every operation except registration and login requires `Authorization: Bearer <accessToken>`. Never send credentials over public HTTP.
+
+## Analytics filters
+
+All four reads accept ISO-8601 instant parameters `from` inclusive and `to` exclusive on job creation, defaulting to the seven days ending now. Maximum 90 days. Timeseries and admin analytics accept `bucket=DAY` (default) or `HOUR` (maximum 14 days). Invalid ranges or buckets return 400. See [examples and counting rules](OBSERVABILITY.md#analytics).
 
 ## Initial administrator
 
@@ -20,6 +24,10 @@ RECOVERY, WORKER, PUBLISHER and SCHEDULER skip administrator bootstrap. Bootstra
 | GET /jobs/{id} | Owner | 200 detail including payload and execution settings |
 | POST /jobs/{id}/cancel | Owner | 200 cancelled summary |
 | POST /jobs/{id}/replay | Owner | 202 new summary with replayOfJobId |
+| GET /analytics/overview | Owner | 200 counts by current state |
+| GET /analytics/timeseries | Owner | 200 job creation counts by UTC bucket |
+| GET /analytics/job-types | Owner | 200 counts by handler type |
+| GET /admin/analytics | ADMIN | 200 system overview and timeseries |
 | GET /admin/users | ADMIN | 200 account page, optional status |
 | PATCH /admin/users/{id}/status | ADMIN | 200 updated account |
 | GET /admin/workers | ADMIN | 200 worker health page |

@@ -84,6 +84,8 @@ class JobService {
                 .param("at", request.at() == null ? null : request.at().atOffset(ZoneOffset.UTC))
                 .param("delay", request.delaySeconds()).param("key", key).param("hash", hash)
                 .param("source", replay).query(Long.class).single();
+        com.taskforge.config.Telemetry.committed(() ->
+                com.taskforge.api.JobLog.event(id, replay == null ? "accepted" : "replayed"));
         return new Accepted(em.find(Job.class, id).summary(), true);
     }
 

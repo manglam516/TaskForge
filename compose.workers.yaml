@@ -24,7 +24,12 @@ x-jvm: &jvm
   image: eclipse-temurin:21-jre-alpine
   command: ["java", "-XX:ActiveProcessorCount=2", "-Xmx192m", "-XX:+UseSerialGC", "-jar", "/app.jar"]
   volumes:
-    - ./backend/target/taskforge-0.1.0-SNAPSHOT.jar:/app.jar:ro
+    - type: bind
+      source: ./backend/target/taskforge-0.1.0-SNAPSHOT.jar
+      target: /app.jar
+      read_only: true
+      bind:
+        create_host_path: false
   depends_on:
     postgres:
       condition: service_healthy

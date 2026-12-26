@@ -1,0 +1,33 @@
+x-monitor: &monitor
+  SPRING_PROFILES_ACTIVE: dev,monitoring
+  TASKFORGE_METRICS_ADDRESS: 0.0.0.0
+
+services:
+  api:
+    environment: *monitor
+  scheduler:
+    environment: *monitor
+  publisher:
+    environment: *monitor
+  worker:
+    environment: *monitor
+  recovery:
+    environment: *monitor
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    volumes:
+      - ./monitoring/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+  grafana:
+    image: grafana/grafana:13.3.4-distroless
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set a private Grafana password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoring/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/dashboards:/var/lib/grafana/dashboards:ro

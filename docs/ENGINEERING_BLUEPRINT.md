@@ -4,13 +4,13 @@
 
 This document specifies intended behavior. Examples, wire field names, additional tie-breakers and details explicitly marked proposed are design proposals. Performance and reliability criteria await measurement.
 
-## Phase 7 implementation boundary
+## Phase 8 implementation boundary
 
-The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL and Kafka services in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. API serves requests, WORKER executes jobs with health-only HTTP access and SCHEDULER polls deadlines with health-only HTTP access. PUBLISHER sends outbox events and reconciles queued work with health-only HTTP access. RECOVERY closes expired attempts with health-only HTTP access. ALL_IN_ONE enables all five roles. See the [distributed deployment](WORKER_RECOVERY.md).
+The [development setup](../README.md#run-the-development-foundation) runs one host JVM and the PostgreSQL and Kafka services in [Compose](../compose.yaml). The application root scans feature packages under `com.taskforge`. The identity and jobs features share configuration and HTTP error handling. See [current API contracts](API.md) and [database design](DATABASE.md). Typed configuration rejects unavailable roles. API serves requests, WORKER executes jobs with health-only HTTP access by default and SCHEDULER polls deadlines with health-only HTTP access by default. PUBLISHER sends outbox events and reconciles queued work with health-only HTTP access by default. RECOVERY closes expired attempts with health-only HTTP access by default. ALL_IN_ONE enables all five roles. See the [distributed deployment](WORKER_RECOVERY.md).
 
 Flyway owns schema changes and creates its history table on first connection. V1 creates users and capacity counters. V2 creates jobs. V3 adds attempts and results. V4 persists schedules, child identities and events. V5 adds outbox triggers, publication evidence and repair scheduling. V6 adds worker identities, fenced leases and expiry scans. Hibernate validates account and job mappings without changing the schema. SQL script initialization and Flyway clean are disabled. Open Session in View is disabled to avoid extending persistence access through web rendering.
 
-The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The rest of the blueprint after the execution walkthrough describes the full target system.
+The dev profile binds HTTP to loopback with a five-connection pool. Tests bind to a random loopback port, use a two-connection pool and inject a disposable database URL and credentials. By default Actuator publishes only aggregate health, with discovery and probe groups disabled and component names and details hidden. The optional [monitoring profile](OBSERVABILITY.md) moves health and Prometheus to a dedicated internal port. Per-role metrics and structured job events complement scoped PostgreSQL aggregates. Compose readiness checks server availability with pg_isready. The JVM startup and integration tests additionally exercise authenticated database access. The rest of the blueprint after the execution walkthrough describes the full target system.
 
 ### Current execution walkthrough
 
@@ -355,7 +355,7 @@ Use Spring Security stateless JWTs, HS256 with a securely generated secret, expl
 
 ### Operation inventory
 
-The [implemented subset](API.md) covers 28 routes including administrator worker monitoring. Analytics remains planned. Success bodies below are representative. Common errors apply to every relevant row. List means a scoped page. A job summary includes ID, type, priority, state and creation time. Details add scheduling, attempt and failure metadata.
+The [implemented subset](API.md) covers 32 routes including administrator worker monitoring and scoped analytics. Success bodies below are representative. Common errors apply to every relevant row. List means a scoped page. A job summary includes ID, type, priority, state and creation time. Details add scheduling, attempt and failure metadata.
 
 | Method and path | Access | Input | Success | Specific errors |
 |---|---|---|---|---|

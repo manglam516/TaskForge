@@ -168,3 +168,7 @@ The outbox stores an immutable dispatch snapshot in typed columns. Its UUID iden
 3. Scan queued jobs by next_reconcile_at and ID with a grace interval. An autocommit FOR UPDATE SKIP LOCKED query excludes busy jobs from the batch. Collect offsets outside transactions. Lock and recheck each candidate separately. The repair update advances dispatch_version, clears old evidence and creates a replacement intent through the same triggers. A missing outbox row alone cannot invalidate a published job.
 
 No Kafka call holds a database transaction. The [diagnostic queries](MESSAGING.md#operations-and-trade-offs) distinguish an outage, unresolved intent and abandoned execution.
+
+## Phase 8 operational reads
+
+No migration is required. Owner windows use jobs_user_history and global windows can use jobs_history. The publisher samples global reservations against active jobs in one statement. Investigate persistent differences per owner before intervention. The [retention procedure](OBSERVABILITY.md#failure-drills) preserves current publication evidence on jobs independently of outbox cleanup.

@@ -2,6 +2,8 @@ spring:
   application:
     name: taskforge
   datasource:
+    hikari:
+      connection-timeout: 5000
     url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${POSTGRES_PORT:5432}/${POSTGRES_DB:taskforge}
     username: ${POSTGRES_USER:taskforge}
     password: ${POSTGRES_PASSWORD}
@@ -20,6 +22,7 @@ taskforge:
   role: ${TASKFORGE_ROLE:ALL_IN_ONE}
 
 management:
+  metrics.tags.role: ${taskforge.role}
   endpoints:
     access:
       default: none
@@ -40,3 +43,6 @@ management:
 logging:
   level:
     org.hibernate.orm.jdbc.error: "OFF"
+  structured:
+    format:
+      console: logstash

@@ -2,9 +2,12 @@ package com.taskforge.dispatch;
 
 import java.util.Map;
 
+import com.taskforge.api.JobLog;
+import com.taskforge.config.Telemetry;
+import io.micrometer.core.instrument.Metrics;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -58,6 +61,10 @@ class Reconciliation {
                     : (intent.isEmpty() || intent.contains("PUBLISHED"))
                     && row.offset() < boundaries.getOrDefault(row.partition(), -1L);
             if (repair) {
+                Telemetry.committed(() -> {
+                    Metrics.counter("taskforge.repairs").increment();
+                    JobLog.event(row.id(), "dispatch repaired");
+                });
                 db.update("""
                         UPDATE jobs SET dispatch_version=dispatch_version+1,repair_count=repair_count+1,
                             next_reconcile_at=statement_timestamp() +

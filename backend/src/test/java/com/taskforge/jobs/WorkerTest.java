@@ -124,13 +124,20 @@ class WorkerTest extends PostgresTest {
         var next = tx.execute(status -> other.claim(id, 2).orElseThrow());
         assertThat(next.version()).isGreaterThan(old.version());
         assertThat(next.number()).isEqualTo(2);
+        var meters = application.getBean(io.micrometer.core.instrument.MeterRegistry.class);
+        var stale = meters.counter("taskforge.stale.writes");
+        double before = stale.count();
         assertThat(store.renew(old)).isFalse();
         assertThat(store.renew(next)).isFalse();
         assertThat(store.finish(old, "{}", null)).isFalse();
         assertThat(store.finish(next, null, HANDLER_FAILED)).isFalse();
+        assertThat(stale.count()).isEqualTo(before + 4);
         tx.executeWithoutResult(status -> assertThat(other.finish(next, "{}", null)).isTrue());
         assertThat(count("job_results")).isOne();
         assertThat(count("job_attempts")).isEqualTo(2);
+        meters.find("taskforge.execution").timers().forEach(timer ->
+                assertThat(timer.getId().getTags()).allMatch(tag ->
+                        java.util.Set.of("handler", "outcome", "role").contains(tag.getKey())));
         capacity(0);
     }
 
@@ -244,7 +251,8 @@ class WorkerTest extends PostgresTest {
         };
         var engine = new ExecutionEngine(new ExecutionSettings(1, 10, 5), store, handler);
         var lifecycle = new WorkerLifecycle(registry, engine, new WorkerSettings("test", 1, 30, 5, 10),
-                new com.taskforge.config.RuntimeProperties(com.taskforge.config.RuntimeProperties.Role.WORKER));
+                new com.taskforge.config.RuntimeProperties(com.taskforge.config.RuntimeProperties.Role.WORKER),
+                application.getBean(ExecutionSettings.class), application.getBean(io.micrometer.core.instrument.MeterRegistry.class));
         lifecycle.start();
         try {
             long id = submit(2);

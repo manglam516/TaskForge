@@ -143,3 +143,7 @@ The Phase 6 packaged smoke test migrated queued and scheduled V4 jobs, accepted 
 The PostgreSQL regression suite verifies that a locked first candidate cannot hide a later missing intent in a one-row batch. The Kafka test blocks DLT publication, checks that the group position stays at the poison record, then restores publication and checks progress. The lost-receipt test omits the database acknowledgment after a real broker confirmation and expires the claim to simulate publisher interruption.
 
 A separate check injected a missing intent and a receipt behind a real committed group position alongside an unread record. The publisher advanced only the first two generations. The worker completed all three and released their reservations. These injected cases exercise the repair predicates without waiting seven days for physical retention.
+
+## Dispatch monitoring
+
+Use the [Phase 8 dashboard and drills](OBSERVABILITY.md) to compare retained group lag, unresolved outbox age, repairs and publication failures. The sampler uses its own Admin client. A failed sample cannot advance offsets or replace reconciliation evidence.

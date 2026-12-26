@@ -173,4 +173,64 @@ class OutboxTest extends PostgresTest {
         assertThat(db.queryForObject("SELECT count(*) FROM job_results", Integer.class)).isOne();
         assertThat(db.queryForObject("SELECT sum(active_count) FROM job_capacity", Integer.class)).isZero();
     }
+
+    @Test
+    void concurrentCleanupPreservesUnresolvedAndRecentEvents() throws Exception {
+        db.update("""
+                INSERT INTO jobs(user_id,type,priority,state,payload,queued_at,max_attempts,timeout_seconds)
+                SELECT user_id,type,priority,state,payload,queued_at,max_attempts,timeout_seconds
+                FROM jobs CROSS JOIN generate_series(1,205)
+                """);
+        db.update("UPDATE outbox_events SET created_at=now()-interval '10 days'");
+        db.update("""
+                UPDATE outbox_events SET status='PUBLISHED',published_at=now()-interval '8 days'
+                WHERE job_id IN (SELECT id FROM jobs ORDER BY id LIMIT 203)
+                """);
+        assertThat(outbox.published(outbox.claim("NORMAL"), 0, 1)).isTrue();
+        var claim = outbox.claim("NORMAL");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(outbox::maintain);
+            var second = pool.submit(outbox::maintain);
+            first.get();
+            second.get();
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM outbox_events", Integer.class)).isEqualTo(6);
+        outbox.maintain();
+        assertThat(db.queryForList("SELECT status FROM outbox_events", String.class))
+                .containsExactlyInAnyOrder("PUBLISHED", "CLAIMED", "PENDING");
+        assertThat(outbox.published(claim, 2, 3)).isTrue();
+    }
+
+    @Test
+    void stalledPartitionCannotHideMissingOrExpiredDispatchBehindMultipleBatches() {
+        db.update("""
+                INSERT INTO jobs(user_id,type,priority,state,payload,queued_at,max_attempts,timeout_seconds)
+                SELECT user_id,type,priority,state,payload,queued_at,max_attempts,timeout_seconds
+                FROM jobs CROSS JOIN generate_series(1,201)
+                """);
+        db.update("UPDATE outbox_events SET status='PUBLISHED',published_at=now()");
+        db.update("UPDATE jobs SET published_at=now(),published_partition=0,published_offset=8");
+        db.update("UPDATE jobs SET published_partition=1 WHERE id=(SELECT max(id)-1 FROM jobs)");
+        db.update("DELETE FROM outbox_events WHERE job_id=(SELECT max(id) FROM jobs)");
+        db.update("""
+                UPDATE jobs SET published_at=NULL,published_partition=NULL,published_offset=NULL
+                WHERE id=(SELECT max(id) FROM jobs)
+                """);
+        due();
+        var broker = new Broker(application.getBean(DispatchSettings.class),
+                application.getBean(tools.jackson.databind.json.JsonMapper.class)) {
+            @Override Map<Integer, Long> boundaries() {
+                return Map.of(0, 8L, 1, 9L);
+            }
+        };
+        try {
+            for (int i = 0; i < 4; i++) reconciliation.scan(broker);
+            assertThat(db.queryForObject("SELECT count(*) FROM jobs WHERE dispatch_version=1", Integer.class))
+                    .isEqualTo(200);
+            assertThat(db.queryForObject("SELECT count(*) FROM outbox_events WHERE status='PENDING'", Integer.class))
+                    .isEqualTo(2);
+        } finally {
+            broker.close();
+        }
+    }
 }

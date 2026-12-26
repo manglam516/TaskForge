@@ -318,4 +318,23 @@ class ExecutionTest extends PostgresTest {
         for (long id : db.queryForList("SELECT id FROM jobs", Long.class)) awaitState(id, Job.State.COMPLETED);
         capacity(0);
     }
+
+    @Test
+    void duplicateDeliveryDoesNotCountAnotherSettlementOrStaleWrite() {
+        var registry = application.getBean(io.micrometer.core.instrument.MeterRegistry.class);
+        var timer = registry.timer("taskforge.execution", "handler", "DEMO_TASK", "outcome", "COMPLETED");
+        var stale = registry.counter("taskforge.stale.writes");
+        long before = timer.count();
+        double rejections = stale.count();
+        long id = submit(DEMO);
+        var claim = store.claim(id, 1).orElseThrow();
+        assertThat(store.claim(id, 1)).isEmpty();
+        engine.execute(claim);
+        assertThat(store.claim(id, 1)).isEmpty();
+        assertThat(timer.count()).isEqualTo(before + 1);
+        assertThat(stale.count()).isEqualTo(rejections);
+        assertThat(store.finish(claim, "{}", null)).isFalse();
+        assertThat(stale.count()).isEqualTo(rejections + 1);
+        assertThat(timer.count()).isEqualTo(before + 1);
+    }
 }
